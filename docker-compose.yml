@@ -1,0 +1,40 @@
+# GBA-Guard 一键容器化编排配置（支持 Day 7 公网 Demo 快速部署）
+services:
+  gba-guard:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    container_name: gba-guard
+    ports:
+      - "8000:8000"
+    environment:
+      # 基础服务与安全限制配置
+      APP_NAME: ${APP_NAME:-GBA-Guard}
+      APP_ENV: ${APP_ENV:-production}
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}
+      CORS_ALLOW_ORIGINS: ${CORS_ALLOW_ORIGINS:-*}
+      MAX_UPLOAD_SIZE_MB: ${MAX_UPLOAD_SIZE_MB:-10}
+      PII_SESSION_CACHE_SIZE: ${PII_SESSION_CACHE_SIZE:-256}
+      # SQLite SHA-256 防篡改审计库路径（指向下方挂载的持久化目录）
+      AUDIT_DB_PATH: /app/data/audit.db
+      # 可选外部大模型配置（留空时自动无缝切换至本地确定性规则降级模式）
+      DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
+      OPENAI_API_KEY: ${OPENAI_API_KEY:-}
+      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
+      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+    volumes:
+      # 挂载宿主机 ./data 持久化保存审计哈希链与 HITL 审批记录（注意：Linux 下请确保 UID 10001 对 ./data 有写权限）
+      - ./data:/app/data
+    restart: unless-stopped
+    healthcheck:
+      test:
+        [
+          "CMD",
+          "python",
+          "-c",
+          "import json, sys, urllib.request; r = urllib.request.urlopen('http://127.0.0.1:8000/health', timeout=3); body = json.loads(r.read().decode('utf-8')); sys.exit(0 if r.status == 200 and body.get('status') == 'ok' else 1)",
+        ]
+      interval: 30s
+      timeout: 5s
+      retries: 3
+      start_period: 15s

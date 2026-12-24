@@ -1,0 +1,50 @@
+# GBA-Guard GitHub Actions 自动化持续集成与前端安全门禁流水线
+name: GBA-Guard CI
+
+on:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+jobs:
+  verify:
+    name: Pytest & Security Gate (Python 3.12)
+    runs-on: ubuntu-latest
+
+    steps:
+      - name: 检出仓库代码
+        uses: actions/checkout@v4
+
+      - name: 配置 Python 3.12 环境与 pip 缓存
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+
+      - name: 安装项目运行与测试依赖
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt
+
+      - name: 运行全量单元测试与集成测试
+        run: pytest -v
+
+      - name: 前端 XSS 安全门禁（禁止 app/static/app.js 使用 .innerHTML）
+        run: |
+          python -c "import sys; from pathlib import Path; p = Path('app/static/app.js'); text = p.read_text(encoding='utf-8'); bad_lines = [idx for idx, line in enumerate(text.splitlines(), 1) if '.innerHTML' in line]; print(f'发现不安全的 .innerHTML 调用，行号: {bad_lines}') if bad_lines else print('前端安全检查通过：app/static/app.js 未发现任何 .innerHTML 调用'); sys.exit(1 if bad_lines else 0)"
+
+      - name: 运行合规评测基准（若存在 eval/run_eval.py 则自动校验）
+        run: |
+          if [ -f "eval/run_eval.py" ]; then
+            echo "检测到 eval/run_eval.py，开始执行自动化评测基准校验..."
+            python eval/run_eval.py --check
+          else
+            echo "未检测到 eval/run_eval.py，跳过可选评测步骤。"
+          fi

@@ -14,10 +14,25 @@ import pytest
 from app.knowledge.demo_cases import DEMO_CASE_IDS, get_demo_case
 from app.main import app, restore_session_text
 from app.services.audit_store import AuditStore
+from app.services.llm_client import ComplianceLLMClient
 from app.services.pii_guard import InMemoryPIIVault
 from tests.test_parser import build_docx_bytes, build_minimal_pdf
 
 client = TestClient(app)
+
+
+@pytest.fixture(autouse=True)
+def isolate_llm_api_keys(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
+    """强制清理外部大模型 API Key 环境变量并绑定离线客户端，确保本地与 CI 绝不发起外网请求。"""
+    monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
+    monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+
+    prev_llm_client = app.state.llm_client
+    app.state.llm_client = ComplianceLLMClient(api_key="", rag=app.state.rag)
+    try:
+        yield
+    finally:
+        app.state.llm_client = prev_llm_client
 
 
 @pytest.fixture(autouse=True)

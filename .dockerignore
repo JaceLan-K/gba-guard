@@ -1,0 +1,46 @@
+# 版本控制与 CI 配置（禁止打入镜像）
+.git/
+.gitignore
+.github/
+
+# 本地 Python 虚拟环境与字节码缓存
+.venv/
+venv/
+env/
+ENV/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# 本地环境变量密钥与持久化 SQLite 审计数据库文件（严禁将本地库或密钥打包进镜像）
+.env
+.env.*
+data/
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+*.sqlite
+*.sqlite3
+
+# 单元测试、评测脚本与覆盖率产物
+tests/
+eval/
+.pytest_cache/
+.coverage
+htmlcov/
+
+# 日志、临时目录与编辑器配置
+logs/
+*.log
+tmp/
+temp/
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+
+# 容器编排自身文件
+Dockerfile
+docker-compose.yml
+.dockerignore
