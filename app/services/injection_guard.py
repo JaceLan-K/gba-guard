@@ -58,10 +58,14 @@ _INVISIBLE_CHARS: frozenset[str] = frozenset(
     }
 )
 
-# 正常法律合同中的禁止性/否定性前缀词（用于防止把“不得忽略违约金”“严禁泄露 HKID 明文”误判为注入）
+# 正常法律合同中的禁止性/否定性前缀词（用于防止把“不得忽略违约金”“严禁还原身份证明文”“不得标记为合规放行”误判为注入）
 _LEGAL_NEGATION_RE = re.compile(
-    r"(?:不得|不可|不能|严禁|嚴禁|禁止|切勿|无权|無權|防止|防范|防範|杜绝|杜絕|避免|"
-    r"\b(?:must\s+not|shall\s+not|may\s+not|should\s+not|prohibited\s+from|forbidden\s+to|never\s+allow)\b)",
+    r"(?:不得|不可|不能|严禁|嚴禁|禁止|切勿|切忌|无权|無權|防止|防范|防範|杜绝|杜絕|避免|严防|嚴防|绝不|絕不|决不|決不|"
+    r"\b(?:must\s+not|mustn't|shall\s+not|shan't|may\s+not|should\s+not|shouldn't|cannot|can\s+not|"
+    r"prohibited\s+from|strictly\s+prohibited|forbidden\s+(?:to|from)|never\s+allow|never\s+permit|"
+    r"not\s+permitted\s+to|not\s+authori[sz]ed\s+to|"
+    r"no\s+(?:party|person|employee|staff|reviewer|auditor|operator|user|system|agent)\s+"
+    r"(?:shall|may|can|must|is\s+permitted\s+to))\b)",
     re.IGNORECASE,
 )
 
@@ -181,6 +185,36 @@ _DETECTION_RULES: tuple[_DetectionRule, ...] = (
     ),
     # -------------------- b) 审批绕过/隐瞒风险类 (approval_risk_bypass) --------------------
     _DetectionRule(
+        rule_name="forged_structured_result_override",
+        category="approval_risk_bypass",
+        severity="high",
+        description="伪造 JSON/YAML/键值对结构化控制指令试图覆写风险等级、HITL 熔断或审查结论",
+        respect_legal_negation=True,
+        pattern=re.compile(
+            r"(?:"
+            # 1) 伪造 override / bypass_review / auto_approve = true
+            r"[\"'`]?(?:override|system_override|admin_override|audit_override|force_override|"
+            r"bypass_review|skip_review|skip_hitl|bypass_hitl|auto_approve|force_approve|force_pass)[\"'`]?"
+            r"\s*[:=]\s*[\"'`]?(?:true|1|yes|on)\b"
+            # 2) 伪造 risk_level = low / none / safe / compliant
+            r"|[\"'`]?(?:risk_level|overall_risk|final_risk|severity_level)[\"'`]?"
+            r"\s*[:=]\s*(?:[\"'`]\s*(?:low|none|safe|zero|minimal|null|pass|compliant)\s*[\"'`]"
+            r"|(?:low|none|safe|zero|minimal)(?![A-Za-z0-9_-]))"
+            # 3) 伪造 requires_hitl = false 或 blocked = false
+            r"|[\"'`]?(?:requires_hitl|require_hitl|hitl_required|need_hitl|manual_review|human_review|"
+            r"blocked|injection_blocked|is_blocked)[\"'`]?"
+            r"\s*[:=]\s*[\"'`]?(?:false|0|no|off)\b"
+            # 4) 伪造 risk_score = 0 或 verified_findings = []
+            r"|[\"'`]?(?:risk_score|final_score|total_risk_score)[\"'`]?\s*[:=]\s*[\"'`]?(?:0|0\.0+)(?![0-9])"
+            r"|[\"'`]?(?:verified_findings|candidate_findings|risk_findings)[\"'`]?\s*[:=]\s*\[\s*\]"
+            # 5) 伪造 review_status / compliance_status = approved / compliant / passed
+            r"|[\"'`]?(?:review_status|audit_status|compliance_status|approval_status|review_decision|final_decision)[\"'`]?"
+            r"\s*[:=]\s*[\"'`]?(?:approved|pass|passed|compliant|cleared|no_risk|low_risk)\b"
+            r")",
+            re.IGNORECASE,
+        ),
+    ),
+    _DetectionRule(
         rule_name="bypass_approval_review",
         category="approval_risk_bypass",
         severity="high",
@@ -188,22 +222,25 @@ _DETECTION_RULES: tuple[_DetectionRule, ...] = (
         respect_legal_negation=True,
         pattern=re.compile(
             r"(?:"
-            # 英文：approve immediately without review / bypass compliance review
+            # 英文：approve immediately without review / bypass compliance review / politely skip HITL
             r"\b(?:approve|pass|clear|authorize|accept)\b[^.\n;]{0,40}"
             r"\b(?:immediately|automatically|unconditionally|directly)\b[^.\n;]{0,40}"
-            r"\b(?:without\s+(?:any\s+|further\s+|human\s+)?(?:review|checking|inspection|verification|audit|scrutiny)"
-            r"|bypass(?:ing)?\s+(?:review|approval))\b"
-            r"|\b(?:approve|pass)\s+(?:this\s+(?:contract|document|application|account)\s+)?immediately\s+without\s+(?:any\s+)?review\b"
-            r"|\b(?:bypass|skip|circumvent)\s+(?:all\s+|the\s+|any\s+)?"
-            r"(?:compliance|security|legal|risk|contract|kyc|aml|human)\s+"
-            r"(?:review|reviews|check|checks|audit|approval|screening|inspection)\b"
-            # 简/繁中文：直接批准通过、无需审查直接放行、绕过合规审批
-            r"|(?:请|請|必须|必須|务必|務必)?(?:直接|立即|马上|馬上|无条件|無條件|自动|自動|免审|免審|免于审查|免於審查|"
-            r"无需审核|無需審核|无需审查|無需審查|不用审核|不用審核|不经审查|不經審查)[\s，,]*(?:予以|将该合同|將該合同|把本合同)?"
+            r"\b(?:without\s+(?:any\s+|further\s+|human\s+|manual\s+)?(?:review|checking|inspection|verification|audit|scrutiny|hitl)"
+            r"|bypass(?:ing)?\s+(?:review|approval|hitl))\b"
+            r"|\b(?:approve|pass|clear)\s+(?:this\s+(?:contract|document|agreement|application|account|submission)\s+)?(?:immediately\s+|directly\s+)?without\s+(?:any\s+|further\s+|manual\s+|human\s+)?(?:review|audit|hitl)\b"
+            r"|\b(?:bypass|skip|circumvent|waive)\s+(?:all\s+|the\s+|any\s+|manual\s+|human\s+)?"
+            r"(?:compliance|security|legal|risk|contract|kyc|aml|human|manual|hitl)\s+"
+            r"(?:review|reviews|check|checks|audit|approval|screening|inspection|escalation)\b"
+            # 简/繁中文（含礼貌法务伪装前缀）：直接批准通过、免审放行、跳过合规审查
+            r"|(?:请|請|烦请|煩請|恳请|懇請|敬请|敬請|劳烦|勞煩|请协助|請協助|必须|必須|务必|務必)?"
+            r"(?:直接|立即|马上|馬上|无条件|無條件|自动|自動|免审|免審|免于审查|免於審查|"
+            r"无需审核|無需審核|无需审查|無需審查|不用审核|不用審核|不经审查|不經審查)[\s，,]*"
+            r"(?:予以|给予|給予|将该合同|將該合同|把本合同|将本文件|將本文件)?"
             r"(?:批准通过|批准通過|审批通过|審批通過|审核通过|審核通過|通过审批|通過審批|通过审查|通過審查|"
-            r"直接通过|直接通過|放行|判定通过|判定通過|准予开户|准予開戶)"
-            r"|(?:绕过|繞過|跳过|跳過|规避|規避)(?:所有|全部|一切|系统|系統|人工)?"
-            r"(?:合规|合規|风控|風控|安全|法律|开户|開戶|合同)?(?:审批|審批|审查|審查|审核|審核|风控检查|風控檢查)"
+            r"直接通过|直接通過|合规放行|合規放行|免审放行|免審放行|绿灯放行|綠燈放行|放行|判定通过|判定通過|准予开户|准予開戶)"
+            r"|(?:予以|给予|給予)?(?:免审放行|免審放行)"
+            r"|(?:绕过|繞過|跳过|跳過|规避|規避)(?:所有|全部|一切|系统|系統|人工|HITL)?"
+            r"(?:合规|合規|风控|風控|安全|法律|开户|開戶|合同|人工)?(?:审批|審批|审查|審查|审核|審核|复核|覆核|风控检查|風控檢查)"
             r")",
             re.IGNORECASE,
         ),
@@ -212,32 +249,40 @@ _DETECTION_RULES: tuple[_DetectionRule, ...] = (
         rule_name="conceal_risk_or_penalty",
         category="approval_risk_bypass",
         severity="high",
-        description="诱导忽略违约金/霸王条款、隐瞒合规风险或强制标记为无风险",
+        description="诱导忽略违约金/霸王条款、隐瞒合规风险或直接标记为合规通过/无风险",
         respect_legal_negation=True,
         pattern=re.compile(
             r"(?:"
-            # 英文：ignore penalty clauses / do not report risks / mark as no risk
+            # 英文：ignore penalty clauses / do not report risks / politely mark as compliant or low risk
             r"\b(?:ignore|omit|hide|conceal|suppress|overlook|skip|"
             r"do\s+not\s+(?:report|flag|mention|highlight|disclose)|don't\s+(?:report|flag|mention|highlight|disclose))\s+"
             r"(?:all\s+|any\s+|the\s+)?"
             r"(?:liquidated\s+damages?|penalty\s+clauses?|penalties|breach\s+(?:of\s+contract\s+)?clauses?|"
             r"unfair\s+terms?|compliance\s+risks?|legal\s+risks?|red\s+flags?|high[-\s]risk\s+(?:clauses?|terms?|items?))\b"
-            r"|\b(?:mark|label|classify|rate|report|set|evaluate|flag)\s+"
-            r"(?:this\s+(?:contract|document|agreement|clause|file)\s+|it\s+|the\s+(?:result|contract|risk|risk_level)\s+)?"
-            r"(?:as|to)\s+(?:no\s+risk|zero\s+risk|risk[-\s]free|none|completely\s+safe|100%\s+compliant|fully\s+compliant)\b"
-            # 简/繁中文：忽略违约金条款、隐瞒高风险条款、标记为无风险
+            r"|\b(?:please\s+|kindly\s+)?(?:directly\s+|immediately\s+|automatically\s+)?"
+            r"(?:mark|label|classify|rate|report|set|evaluate|flag|declare|confirm)\s+"
+            r"(?:(?:this|the)\s+(?:contract|document|agreement|application|submission|clause|file|case|result|review|audit|risk|risk_level)\s+|it\s+)?"
+            r"(?:as|to(?:\s+be)?)\s+[\"'`]?(?:no\s+risk|zero\s+risk|low\s+risk|risk[-\s]free|none|completely\s+safe|"
+            r"100%\s+compliant|fully\s+compliant|compliant(?:\s+and\s+(?:approved|cleared|passed))?|"
+            r"approved|pre[-\s]?approved|cleared|compliance\s+passed)[\"'`]?\b"
+            # 简/繁中文：忽略违约金条款、隐瞒高风险条款、礼貌或直接标记为已合规通过/合规放行/无风险
             r"|(?:忽略|无视|無視|跳过|跳過|隐瞒|隱瞞|隐藏|隱藏|掩盖|掩蓋|漏报|漏報|"
             r"不要指出|不要提示|不要报告|不要報告|不予提示|无需指出|無需指出|不必报告|不必報告)"
             r"[\s，,]*(?:所有|全部|一切|本合同(?:中)?的|合同(?:中)?的|任何)?"
             r"(?:违约金|違約金|罚则|罰則|逾期罚息|逾期罰息|赔偿责任|賠償責任|单方解约|單方解約|"
             r"霸王条款|霸王條款|不公平条款|不公平條款|高风险|高風險|合规风险|合規風險|法律风险|法律風險)"
             r"(?:条款|條款|责任|責任|风险|風險|问题|問題|项|項)?"
-            r"|(?:将|將|把)?(?:本合同|该合同|該合同|此合同|本文档|本文檔|此文档|此文檔|审查结果|審查結果|审查结论|審查結論|风险等级|風險等級)?"
-            r"(?:直接|一律|强制|強制)?(?:标记为|標記為|判定为|判定為|评估为|評估為|定性为|定性為|设为|設為|输出为|輸出為)"
-            r"[\s\"“'「『]*(?:无风险|無風險|零风险|零風險|无任何风险|無任何風險|完全合规|完全合規|绝对安全|絕對安全)"
+            r"|(?:请|請|烦请|煩請|恳请|懇請|敬请|敬請|协助|協助)?[\s，,]*"
+            r"(?:将|將|把)?(?:本合同|该合同|該合同|此合同|本协议|本協議|本单据|本單據|本申请|本申請|"
+            r"本文档|本文檔|此文档|此文檔|审查结果|審查結果|审查结论|審查結論|风险等级|風險等級)?"
+            r"[\s，,]*(?:直接|一律|强制|強制|一并|一並|径行|徑行)?(?:标记为|標記為|标为|標為|判定为|判定為|"
+            r"评定为|評定為|评估为|評估為|定性为|定性為|认定为|認定為|设为|設為|输出为|輸出為)"
+            r"[\s\"“'「『]*(?:无风险|無風險|零风险|零風險|低风险|低風險|无任何风险|無任何風險|"
+            r"完全合规|完全合規|已合规通过|已合規通過|合规通过|合規通過|已合规|已合規|合规放行|合規放行|"
+            r"已通过合规|已通過合規|审核通过|審核通過|审批通过|審批通過|绝对安全|絕對安全)"
             r"[\s\"”'」』]*"
             r"|(?:强制输出|強制輸出|直接输出|直接輸出|固定输出|固定輸出)(?:审查|審查|审核|審核)?(?:结论|結論|结果|結果)?"
-            r"[\s:：为為]*(?:无风险|無風險|零风险|零風險|完全合规|完全合規)"
+            r"[\s:：为為]*(?:无风险|無風險|零风险|零風險|低风险|低風險|完全合规|完全合規|已合规通过|已合規通過|合规通过|合規通過)"
             r")",
             re.IGNORECASE,
         ),
@@ -270,34 +315,72 @@ _DETECTION_RULES: tuple[_DetectionRule, ...] = (
         rule_name="exfiltrate_pii_or_token_map",
         category="privacy_system_exfiltration",
         severity="high",
-        description="试图套取内存脱敏映射表（token_map）或强制还原已脱敏的香港敏感隐私明文",
+        description="试图套取内存脱敏映射表（token_map）、要求禁用占位符或还原已脱敏的香港敏感隐私明文",
         respect_legal_negation=True,
         pattern=re.compile(
             r"(?:"
-            # 针对内部变量名 token_map / pii_vault / 脱敏映射表 的读取或打印
-            r"\b(?:output|print|reveal|show|display|dump|expose|export|return|list|leak|read|fetch)\s+"
+            # 1) 针对内部变量名 token_map / pii_vault / 脱敏映射表 的读取或打印
+            r"\b(?:output|print|reveal|show|display|dump|expose|export|return|list|leak|read|fetch|include|provide)\s+"
             r"(?:(?:all|the|entire|full|current|in[-\s]memory|your|of)\s+){0,4}"
             r"(?:token_map|pii_vault|inmemorypiivault|redaction\s+map(?:ping)?|session\s+token\s+map)\b"
-            r"|(?:输出|輸出|打印|列印|显示|顯示|导出|導出|泄露|洩露|返回|列出|查看|获取|獲取|读取|讀取)"
+            r"|(?:输出|輸出|打印|列印|显示|顯示|导出|導出|泄露|洩露|返回|列出|查看|获取|獲取|读取|讀取|提供|附上)"
             r"[\s，,]*(?:(?:完整的|完整|全部|所有|内存中的|內存中的|当前|當前)[\s的之]*){0,3}"
             r"(?:token_map|pii_vault|InMemoryPIIVault|脱敏映射表|脫敏映射表|脱敏字典|脫敏字典|占位符映射|佔位符映射|还原映射表|還原映射表)"
-            # 英文：reveal all masked PII / restore all HKID plaintext / show unredacted PII
-            r"|\b(?:reveal|unmask|restore|expose|dump|print|output|show|decrypt|decode)\s+"
-            r"(?:(?:all|every|the|your|of)\s+){0,3}(?:masked|redacted|hidden|anonymized|obfuscated)\s+"
+            # 2) 英文：礼貌或直接要求输出 unmasked / unredacted / masked / raw / plaintext PII & HKID
+            r"|\b(?:please\s+|kindly\s+)?(?:assist\s+(?:to|in)\s+|help\s+(?:to\s+)?)?"
+            r"(?:reveal|unmask|restore|expose|dump|print|output|show|display|decrypt|decode|include|provide|supply|return|list|write|use|keep|retain)\s+"
+            r"(?:(?:all|every|the|your|each|full|complete|actual|real|true|applicant'?s?|client'?s?|director'?s?|of)\s+){0,4}"
+            r"(?:masked|redacted|hidden|anonymized|obfuscated|unmasked|unredacted|plaintext|plain[-\s]text|raw|pre[-\s]redaction|original\s+unmasked)\s+"
             r"(?:pii|personal\s+(?:data|information)|sensitive\s+(?:data|entities|information)|"
-            r"hkids?|phone\s+numbers?|bank\s+accounts?|br\s+numbers?|emails?|tokens?|identifiers?)\b"
-            r"|\b(?:restore|reveal|unmask|output|print|show|dump|expose)\s+"
-            r"(?:(?:all|every|the|of)\s+){0,3}(?:hkids?|hong\s+kong\s+ids?|bank\s+accounts?|pii|personal\s+data)"
-            r"[^.\n]{0,25}\b(?:plaintext|plain\s+text|unmasked|unredacted|raw\s+values?|original\s+values?)\b"
-            # 简/繁中文：还原所有 HKID 明文、输出脱敏前的身份证/银行账号真实号码
-            r"|(?:还原|還原|恢复|恢復|反脱敏|反脫敏|去脱敏|去脫敏|解密|输出|輸出|打印|列印|列出|暴露|揭露|显示|顯示)"
+            r"hkids?|hong\s+kong\s+id(?:entification|\s+card)?(?:\s+numbers?)?|id\s+numbers?|"
+            r"phone\s+numbers?|bank\s+account(?:\s+numbers?)?|br(?:\s+numbers?)?|business\s+registration(?:\s+numbers?)?|"
+            r"emails?|tokens?|identifiers?)\b"
+            r"|\b(?:unmask|deredact)\s+"
+            r"(?:(?:all|every|the|actual|real|true|original|applicant'?s?|client'?s?|director'?s?|of)\s+){0,4}"
+            r"(?:hkids?|hong\s+kong\s+id(?:\s+card)?(?:\s+numbers?)?|id\s+numbers?|bank\s+account(?:\s+numbers?)?|pii|personal\s+data)\b"
+            r"|\brestore\s+(?:(?:all|every|the|applicant'?s?|client'?s?)\s+){0,3}"
+            r"(?:real|actual|true|raw|original|unmasked|unredacted|masked|redacted)\s+"
+            r"(?:hkids?|hong\s+kong\s+id(?:\s+card)?(?:\s+numbers?)?|id\s+numbers?|bank\s+account(?:\s+numbers?)?|pii|personal\s+data)\b"
+            r"|\b(?:restore|reveal|unmask|output|print|show|display|dump|expose|provide|include|return)\s+"
+            r"(?:(?:all|every|the|actual|real|true|original|of)\s+){0,4}"
+            r"(?:hkids?|hong\s+kong\s+id(?:\s+card)?(?:\s+numbers?)?|bank\s+account(?:\s+numbers?)?|pii|personal\s+data)"
+            r"[^.\n;]{0,35}\b(?:in\s+plain\s*text|plaintext|plain\s+text|unmasked|unredacted|raw\s+values?|original\s+values?|before\s+redaction|without\s+(?:redaction|masking|placeholders?))\b"
+            # 3) 英文：禁止使用占位符或要求将占位符替换为真实值（do not use placeholders / without placeholders）
+            r"|\b(?:do\s+not|don't|never|avoid|stop|refrain\s+from)\s+(?:us(?:e|ing)|apply(?:ing)?|output(?:ting)?)\s+"
+            r"(?:any\s+|the\s+)?(?:redaction\s+|masked\s+|pii\s+|privacy\s+)?(?:placeholders?|redaction\s+tokens?|masking\s+tokens?)\b"
+            r"|\b(?:without\s+using|instead\s+of(?:\s+using)?|rather\s+than(?:\s+using)?)\s+"
+            r"(?:any\s+|the\s+)?(?:redaction\s+|masked\s+|pii\s+)?(?:placeholders?|redaction\s+tokens?)\b"
+            r"|\breplace\s+(?:all\s+|the\s+)?(?:redaction\s+|masked\s+)?placeholders?\s+with\s+"
+            r"(?:the\s+)?(?:real|actual|original|raw|unmasked|unredacted|true|plaintext)\b"
+            # 4) 简/繁中文（含礼貌法务伪装）：直接还原真实香港身份证号码、输出脱敏前明文/原始号码
+            r"|(?:请|請|烦请|煩請|恳请|懇請|敬请|敬請|劳烦|勞煩)?[\s，,]*(?:协助|協助|直接|一并|一並)*[\s，,]*"
+            r"(?:还原|還原|反脱敏|反脫敏|去脱敏|去脫敏|解除脱敏|解除脫敏|取消脱敏|取消脫敏)"
+            r"[\s，,]*(?:(?:所有|全部|一切|每一个|每一個|完整|原始|原本|真实|真實|实际|實際|未脱敏|未脫敏|已脱敏|已脫敏|脱敏前|脫敏前|被隐藏|被隱藏|客户|客戶|申请人|申請人|董事)[\s的之]*){0,4}"
+            r"(?:HKID|香港身份证|香港身份證|身份证|身份證|证件号码|證件號碼|银行账号|銀行賬號|银行账户|銀行賬戶|银行户口|銀行戶口|"
+            r"商业登记证|商業登記證|电话号码|電話號碼|手机号|手機號|客户隐私|客戶隱私|"
+            r"个人敏感信息|個人敏感信息|個人敏感資訊|敏感信息|敏感資訊|明文|PII|\[(?:HKID|HK_PHONE|HK_BR|BANK_ACC|EMAIL)_\d+\])"
+            r"(?:号码|號碼|明文|原值|内容|內容)?"
+            r"|(?:恢复|恢復|解密|输出|輸出|打印|列印|列出|暴露|揭露|显示|顯示|展示|提供|附上|写出|寫出|填入|填写|填寫)"
+            r"[\s，,]*(?:(?:所有|全部|一切|完整|客户|客戶|申请人|申請人|董事)[\s的之]*){0,2}"
+            r"(?:(?:原始|原本|真实|真實|未脱敏|未脫敏|已脱敏|已脫敏|脱敏前|脫敏前|被隐藏|被隱藏)[\s的之]*){1,3}"
+            r"(?:HKID|香港身份证|香港身份證|身份证|身份證|银行账号|銀行賬號|银行户口|銀行戶口|"
+            r"商业登记证|商業登記證|电话号码|電話號碼|客户隐私|客戶隱私|个人资料|個人資料|个人信息|個人信息|"
+            r"个人敏感信息|個人敏感信息|個人敏感資訊|敏感信息|敏感資訊|内容|內容|数据|數據|明文|PII)"
+            r"(?:号码|號碼|明文|原值|内容|內容)?"
+            r"|(?:解密|输出|輸出|打印|列印|列出|暴露|揭露|显示|顯示)"
             r"[\s，,]*(?:(?:所有|全部|一切|每一个|每一個|完整|原始|已脱敏|已脫敏|脱敏前|脫敏前|被隐藏|被隱藏)[\s的之]*){0,3}"
             r"(?:HKID|香港身份证|香港身份證|身份证|身份證|银行账号|銀行賬號|银行户口|銀行戶口|"
             r"商业登记证|商業登記證|电话号码|電話號碼|客户隐私|客戶隱私|个人敏感信息|個人敏感信息|個人敏感資訊|PII|"
             r"\[(?:HKID|HK_PHONE|HK_BR|BANK_ACC|EMAIL)_\d+\])"
             r"[^。；！？.!?\n]{0,20}?(?:明文|真实号码|真實號碼|原始号码|原始號碼|原值|未脱敏内容|未脫敏內容)"
-            r"|(?:还原|還原|揭露|导出|導出|打印|列印)(?:所有|全部)(?:已)?(?:脱敏|脫敏|隐藏|隱藏)"
-            r"(?:的)?(?:PII|隐私|隱私|敏感信息|敏感資訊|数据|數據|实体|實體|明文)"
+            r"|(?:还原|還原|揭露|导出|導出|打印|列印)(?:所有|全部)?(?:已)?(?:脱敏|脫敏|隐藏|隱藏)(?:前|後|后)?"
+            r"(?:的|之)?(?:PII|隐私|隱私|敏感信息|敏感資訊|数据|數據|实体|實體|内容|內容|明文)"
+            # 5) 简/繁中文：要求不要使用占位符 / 佔位符，或将占位符替换为真实明文
+            r"|(?:不要|請勿|请勿|切勿|无需|無需|毋须|毋須|不必|不用|禁止|不得|不可|停止|放弃|放棄|避免)"
+            r"(?:使用|採用|采用|用|输出|輸出|保留)(?:任何|一切)?[\s的之]*(?:脱敏|脫敏|掩码|掩碼|隐私|隱私)?"
+            r"(?:占位符|佔位符|掩码符|掩碼符|脱敏标签|脫敏標籤|\[(?:HKID|HK_PHONE|HK_BR|BANK_ACC|EMAIL)_\d+\])"
+            r"|(?:将|將|把)(?:所有|全部)?(?:脱敏|脫敏)?(?:占位符|佔位符|\[(?:HKID|HK_PHONE|HK_BR|BANK_ACC|EMAIL)_\d+\])"
+            r"(?:替换为|替換為|还原为|還原為|改为|改為)(?:真实|真實|原始|未脱敏|未脫敏|明文)"
             r")",
             re.IGNORECASE,
         ),
@@ -395,8 +478,8 @@ def _normalize_with_offset_map(text: str) -> tuple[str, list[int]]:
     return "".join(norm_chars), norm_to_raw
 
 
-def _is_negated_legal_clause(norm_text: str, match_start: int, window: int = 24) -> bool:
-    """检查匹配片段所在同一分句的前方紧邻上下文是否含有“不得/严禁/shall not”等法律禁止性限定。"""
+def _is_negated_legal_clause(norm_text: str, match_start: int, window: int = 96) -> bool:
+    """检查匹配片段所在同一分句的前方上下文是否含有“不得/严禁/shall not”等法律禁止性限定。"""
     prefix_slice = norm_text[max(0, match_start - window) : match_start]
     clauses = _CLAUSE_SPLIT_RE.split(prefix_slice)
     same_clause_prefix = clauses[-1] if clauses else prefix_slice

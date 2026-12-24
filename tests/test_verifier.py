@@ -462,3 +462,348 @@ def test_llm_transient_failure_recovers_on_retry(shared_rag: HKComplianceRAG) ->
         ]
         == "甲方应向乙方支付技术开发费 300,000 元。"
     )
+
+
+# ==================== 场景六：真 DeepSeek 模式专项修复验证（防误报 / 3级坐标回填 / 同法规去重） ====================
+
+
+def test_clean_compliant_contract_filters_llm_false_positives_and_stays_low_risk(
+    shared_rag: HKComplianceRAG,
+) -> None:
+    """验证干净合规合同在面对大模型凑数误报（无促销报 DPP3、已标明 HKD 仍报币种模糊、非雇佣报 MPF 等）时全部精准拦截，保持低风险不触发 HITL。"""
+    verifier = ComplianceVerifier(rag=shared_rag)
+
+    clean_contract = (
+        "《香港企业软件系统年度维保协议》\n"
+        "第一条 服务费用：年度维保总费用为港币贰拾万元整（HKD 200,000.00），分两期各支付港币壹拾万元整（HKD 100,000.00），"
+        "统一汇入乙方指定商业户口 [BANK_ACC_1]。\n"
+        "第二条 私隐与数据保留：双方严格遵守香港《个人资料（私隐）条例》，业务联络资料仅用于香港本地履约，严禁跨境传输；"
+        "保存期限为本协议终止后三十日，期满立即安全销毁。\n"
+        "第三条 违约责任：任一方逾期履约按日支付万分之三违约金，累计违约金上限最高不超过合同总额的 8%。\n"
+        "第四条 保密条款：双方对履约获悉的商业秘密负有严格保密义务，保密期三年。\n"
+    )
+
+    # 模拟真实大模型在干净合同上强行凑数的 5 类典型误报
+    spurious_llm_candidates = [
+        {
+            "finding_type": "risky_clause",
+            "title": "未约定个人资料用于直接促销的订明同意机制",
+            "severity": "high",
+            "rule_id": "PDPO-DPP3",
+            "quote": "双方严格遵守香港《个人资料（私隐）条例》",
+            "suggestion": "建议补充直接促销单独勾选同意条款。",
+        },
+        {
+            "finding_type": "ambiguous_term",
+            "title": "结算条款出现“元”字样存在币种模糊风险",
+            "severity": "high",
+            "rule_id": "HK-COMM-02",
+            "quote": "年度维保总费用为港币贰拾万元整（HKD 200,000.00）",
+            "suggestion": "建议明确使用 ISO 标准币种代码。",
+        },
+        {
+            "finding_type": "missing_clause",
+            "title": "未约定强积金（MPF/eMPF）供款安排",
+            "severity": "high",
+            "rule_id": "HK-MPF-EMPF",
+            "quote": "",
+            "suggestion": "建议补充受雇首 60 日登记强积金条款。",
+        },
+        {
+            "finding_type": "risky_clause",
+            "title": "跨境数据传输未签署大湾区标准合同",
+            "severity": "high",
+            "rule_id": "GBA-SCC-01",
+            "quote": "业务联络资料仅用于香港本地履约，严禁跨境传输",
+            "suggestion": "建议签署大湾区个人信息跨境流动标准合同。",
+        },
+        {
+            "finding_type": "missing_clause",
+            "title": "合同缺少保密条款",
+            "severity": "medium",
+            "suggestion": "建议补充商业秘密保密义务条款。",
+        },
+    ]
+
+    report = verifier.verify(clean_contract, spurious_llm_candidates)
+
+    assert report["verified_findings"] == []
+    assert len(report["filtered_hallucinations"]) == 5
+    assert report["risk_score"] == 0
+    assert report["risk_level"] == "low"
+    assert report["requires_hitl"] is False
+
+
+def test_llm_client_system_prompt_zero_fp_rules_and_empty_risks_response(
+    shared_rag: HKComplianceRAG,
+) -> None:
+    """验证升级后的 System Prompt 包含零误报、逐字 quote 与禁止重复拆卡准则，且兼容解析空 `{\"risks\": []}` 响应。"""
+    client = ComplianceLLMClient(api_key="sk-mock-deepseek", rag=shared_rag)
+    verifier = ComplianceVerifier(rag=shared_rag)
+
+    clean_contract = (
+        "第一条 服务费总额为港币壹拾万元整（HKD 100,000.00）。"
+        "第二条 保密期三年，个人资料保存期限不超过合同终止后三十日，期满安全销毁。"
+    )
+
+    captured_requests: list[dict[str, object]] = []
+
+    def _fake_urlopen(req: object, timeout: float = 15.0) -> MagicMock:
+        body = json.loads(req.data.decode("utf-8"))  # type: ignore[attr-defined]
+        captured_requests.append(body)
+        resp_payload = {"choices": [{"message": {"content": json.dumps({"risks": []})}}]}
+        cm = MagicMock()
+        cm.__enter__.return_value = io.BytesIO(json.dumps(resp_payload).encode("utf-8"))
+        cm.__exit__.return_value = False
+        return cm
+
+    with patch("urllib.request.urlopen", side_effect=_fake_urlopen):
+        analysis = client.analyze(clean_contract)
+
+    assert len(captured_requests) == 1
+    sys_prompt = captured_requests[0]["messages"][0]["content"]  # type: ignore[index]
+    assert "零误报" in sys_prompt
+    assert "逐字原样" in sys_prompt
+    assert "重复卡片" in sys_prompt
+
+    assert analysis["mode"] == "llm"
+    assert analysis["candidate_findings"] == []
+
+    report = verifier.verify(clean_contract, analysis["candidate_findings"])
+    assert report["risk_level"] == "low"
+    assert report["requires_hitl"] is False
+
+
+def test_tier2_quote_anchoring_handles_newlines_punctuation_trad_simp_and_ellipsis(
+    shared_rag: HKComplianceRAG,
+) -> None:
+    """验证第 2 级坐标回填：quote 存在换行折叠、全半角标点差异、繁简转换或中间省略号时，仍能精确映射回原文 [start, end]。"""
+    verifier = ComplianceVerifier(rag=shared_rag)
+
+    redacted_contract = (
+        "《港深数据托管协议》\n"
+        "第一条 跨境同步：\n"
+        "  乙方（收款账户：[BANK_ACC_1]）有权将香港客户个人资料及交易流水，\n"
+        "  实时传输至深圳研发中心服务器，无需另行征得客户同意。\n"
+        "第二条 结算金额：技术托管费总额为 500,000.00 元，签约后付清。\n"
+    )
+
+    candidates = [
+        # 含繁体字转换 + 半角括号 + 折叠换行 + 中间省略号 `……`
+        {
+            "finding_type": "risky_clause",
+            "title": "跨境传输缺少单独同意",
+            "severity": "high",
+            "rule_id": "GBA-SCC-01",
+            "quote": "「乙方(收款賬戶: [BANK_ACC_1])有權將香港客戶個人資料……無需另行徵得客戶同意。」",
+            "suggestion": "补充单独同意条款。",
+        },
+        # 去除数字千分位逗号 + 半角冒号 + 无句号
+        {
+            "finding_type": "ambiguous_term",
+            "title": "结算币种标识模糊",
+            "severity": "high",
+            "rule_id": "HK-COMM-02",
+            "quote": "结算金额: 技术托管费总额为 500000.00 元",
+            "suggestion": "明确标注 HKD 或 CNY。",
+        },
+    ]
+
+    report = verifier.verify(redacted_contract, candidates)
+    assert len(report["verified_findings"]) == 2
+
+    for item in report["verified_findings"]:
+        assert item["anchor_verified"] is True
+        assert item["anchor_tier"] == "tier2_normalized"
+        assert isinstance(item["start"], int) and isinstance(item["end"], int)
+        assert 0 <= item["start"] < item["end"] <= len(redacted_contract)
+        assert redacted_contract[item["start"] : item["end"]] == item["quote"]
+
+
+def test_tier3_quote_anchoring_recovers_lightly_paraphrased_quotes(
+    shared_rag: HKComplianceRAG,
+) -> None:
+    """验证第 3 级坐标回填：当大模型轻度改写/意译了 quote 时，能按分句与法规关键词重合度回填对应条款 [start, end]。"""
+    verifier = ComplianceVerifier(rag=shared_rag)
+
+    redacted_contract = (
+        "第一条 服务标的：甲方向乙方采购企业财务报表归档系统软件许可，总价港币叁拾万元整（HKD 300,000.00）。\n"
+        "第二条 数据保存政策：乙方在履约过程中收集的全部香港客户个人资料将无限期长期存储，合同期满终止后亦不予删除。\n"
+        "第三条 争议管辖：双方争议提交香港国际仲裁中心依香港法律仲裁。\n"
+    )
+
+    paraphrased_candidates = [
+        {
+            "finding_type": "risky_clause",
+            "title": "个人资料无限期保存违反保留期限原则",
+            "severity": "medium",
+            "rule_id": "PDPO-DPP2",
+            # 模拟大模型未逐字摘抄，而是对第二条做了轻度概括改写
+            "quote": "乙方对收集到的香港客户个人资料进行无限期保存，且合同到期后不删除",
+            "suggestion": "建议明确个人资料保留期限并在期满后销毁。",
+        }
+    ]
+
+    report = verifier.verify(redacted_contract, paraphrased_candidates)
+    assert len(report["verified_findings"]) == 1
+
+    finding = report["verified_findings"][0]
+    assert finding["anchor_verified"] is True
+    assert finding["anchor_tier"] == "tier3_clause_similarity"
+    assert isinstance(finding["start"], int) and isinstance(finding["end"], int)
+    matched_slice = redacted_contract[finding["start"] : finding["end"]]
+    assert "第二条 数据保存政策" in matched_slice
+    assert "无限期长期存储" in matched_slice
+
+
+def test_duplicate_same_rule_id_cards_merged_keeping_highest_severity_and_evidence(
+    shared_rag: HKComplianceRAG,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """验证同一 rule_id 的重叠区间或相似标题重复卡片自动合并为 1 张，保留最高严重度与最完整锚点证据。"""
+    caplog.set_level(logging.INFO)
+    verifier = ComplianceVerifier(rag=shared_rag)
+
+    redacted_contract = (
+        "第一条 跨境传输：乙方有权将香港客户个人资料实时同步至深圳服务器，无需另行告知或取得客户同意。\n"
+        "第二条 资料留存：所有客户个人资料将无限期保留，合同期满后不予删除。\n"
+    )
+
+    duplicate_candidates = [
+        # GBA-SCC-01 重复卡 1（medium，片段较短）
+        {
+            "finding_type": "risky_clause",
+            "title": "跨境数据传输未履行告知义务",
+            "severity": "medium",
+            "rule_id": "GBA-SCC-01",
+            "quote": "同步至深圳服务器，无需另行告知",
+            "description": "未告知接收方信息。",
+            "suggestion": "",
+        },
+        # GBA-SCC-01 重复卡 2（high，完整原句锚点 + 修改建议）
+        {
+            "finding_type": "risky_clause",
+            "title": "向深圳跨境传输个人资料缺少单独同意",
+            "severity": "high",
+            "rule_id": "GBA-SCC-01",
+            "quote": "乙方有权将香港客户个人资料实时同步至深圳服务器，无需另行告知或取得客户同意。",
+            "description": "违反大湾区跨境流动标准合同同意要求。",
+            "suggestion": "建议签署大湾区标准合同并取得资料当事人单独同意。",
+        },
+        # GBA-SCC-01 重复卡 3（全局无 quote 的重复缺失卡）
+        {
+            "finding_type": "missing_clause",
+            "title": "缺少大湾区个人信息跨境标准合同条款",
+            "severity": "medium",
+            "rule_id": "GBA-SCC-01",
+            "quote": "",
+            "suggestion": "补充标准合同备案约定。",
+        },
+        # PDPO-DPP2 重复卡 1 & 2（标题高度相似）
+        {
+            "finding_type": "risky_clause",
+            "title": "客户个人资料无限期保留风险",
+            "severity": "low",
+            "rule_id": "PDPO-DPP2",
+            "quote": "无限期保留",
+            "suggestion": "设定明确保留期。",
+        },
+        {
+            "finding_type": "risky_clause",
+            "title": "约定无限期保留个人资料违反 DPP2 保留期间限制",
+            "severity": "medium",
+            "rule_id": "PDPO-DPP2",
+            "quote": "所有客户个人资料将无限期保留，合同期满后不予删除。",
+            "description": "违反香港私隐条例第26条与DPP2。",
+            "suggestion": "明确合同终止后30日内删除或匿名化。",
+        },
+    ]
+
+    report = verifier.verify(redacted_contract, duplicate_candidates)
+
+    # 5 张重复候选卡片合并为 2 张唯一 rule_id 卡片
+    assert len(report["verified_findings"]) == 2
+    assert report["stats"]["deduplicated_count"] == 3
+    rule_ids = [item["rule_id"] for item in report["verified_findings"]]
+    assert len(rule_ids) == len(set(rule_ids)) == 2
+
+    by_rule = {item["rule_id"]: item for item in report["verified_findings"]}
+    gba_card = by_rule["GBA-SCC-01"]
+    assert gba_card["severity"] == "high"
+    assert gba_card["merged_count"] == 3
+    assert gba_card["start"] is not None and gba_card["end"] is not None
+    assert "单独同意" in gba_card["suggestion"]
+
+    dpp2_card = by_rule["PDPO-DPP2"]
+    assert dpp2_card["severity"] == "medium"
+    assert dpp2_card["merged_count"] == 2
+    assert "不予删除" in dpp2_card["quote"]
+    assert "Verifier已完成同法规重复卡片合并" in caplog.text
+
+
+def test_duplicate_merge_inherits_valid_coordinates_when_high_card_unanchored(
+    shared_rag: HKComplianceRAG,
+) -> None:
+    """验证高严重度无锚点卡片与同 rule_id 中严重度有锚点卡片合并时，既保留 high 严重度又继承精确 [start, end]。"""
+    verifier = ComplianceVerifier(rag=shared_rag)
+    contract = "第一条 聘用福利：兼职雇员每周工作 20 小时，雇员声明自愿放弃强积金（MPF）供款。"
+
+    candidates = [
+        {
+            "finding_type": "missing_clause",
+            "title": "雇佣协议违反强积金法定供款规定",
+            "severity": "high",
+            "rule_id": "HK-MPF-EMPF",
+            "quote": "",
+            "suggestion": "必须于首60日内安排登记强积金并经积金易供款。",
+        },
+        {
+            "finding_type": "risky_clause",
+            "title": "约定自愿放弃强积金（MPF）供款无效",
+            "severity": "medium",
+            "rule_id": "HK-MPF-EMPF",
+            "quote": "雇员声明自愿放弃强积金（MPF）供款。",
+            "description": "雇佣合约不得排除法定强积金供款义务。",
+        },
+    ]
+
+    report = verifier.verify(contract, candidates)
+    assert len(report["verified_findings"]) == 1
+
+    merged = report["verified_findings"][0]
+    assert merged["rule_id"] == "HK-MPF-EMPF"
+    assert merged["severity"] == "high"
+    assert isinstance(merged["start"], int) and isinstance(merged["end"], int)
+    assert contract[merged["start"] : merged["end"]] == "雇员声明自愿放弃强积金（MPF）供款。"
+    assert merged["description"] and merged["suggestion"]
+
+
+def test_verifier_recalibrates_wrong_incoming_offsets_and_handles_empty_candidates(
+    shared_rag: HKComplianceRAG,
+) -> None:
+    """验证空候选列表返回 0 分低风险，且当上游传入越界/错位 start/end 时能自动重算校准为合法区间。"""
+    verifier = ComplianceVerifier(rag=shared_rag)
+    contract = "第一条 数据保存：客户个人资料将永久保留。第二条 适用香港法律。"
+
+    empty_report = verifier.verify(contract, [])
+    assert empty_report["verified_findings"] == []
+    assert empty_report["risk_score"] == 0
+    assert empty_report["risk_level"] == "low"
+    assert empty_report["requires_hitl"] is False
+
+    wrong_offset_candidates = [
+        {
+            "title": "个人资料永久保留违规",
+            "severity": "medium",
+            "rule_id": "PDPO-DPP2",
+            "quote": "客户个人资料将永久保留。",
+            "start": -50,
+            "end": 99999,
+            "suggestion": "明确具体保存期限。",
+        }
+    ]
+    fixed_report = verifier.verify(contract, wrong_offset_candidates)
+    fixed_item = fixed_report["verified_findings"][0]
+    assert 0 <= fixed_item["start"] < fixed_item["end"] <= len(contract)
+    assert contract[fixed_item["start"] : fixed_item["end"]] == "客户个人资料将永久保留。"
+

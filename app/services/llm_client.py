@@ -36,6 +36,22 @@ DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
 
+# 面向真实 DeepSeek / OpenAI 推理的严格系统提示词（零误报 + 逐字 quote 锚定 + 同法规单卡合并）
+_COMPLIANCE_SYSTEM_PROMPT = (
+    "你是粤港澳大湾区与香港商业合同合规审查专家。输入文档已完成本地可逆 PII 脱敏（如 [HKID_1]、[BANK_ACC_1]）。\n"
+    "请严格依据提供的参考香港法规与 <contract_data> 原文，输出严格合法的 JSON 对象：{\"findings\": [...]}。\n\n"
+    "【铁律 1：合规合同零误报准则（Zero False-Positive）】\n"
+    "- 参考法规仅作比对标尺，绝不代表合同必然违规！若合同无真实实质违法或重大缺漏，必须直接返回空列表 {\"findings\": []}（或 {\"risks\": []}），严禁凑数硬报 high 或 medium 风险。\n"
+    "- 若合同未涉及跨境个人资料传输、未涉及直接促销（Direct Marketing）、无超标违约金（<=20% 且有上限），且已具备合理的数据保留期与销毁约定、保密条款、明确 ISO 结算币种（如 HKD/CNY/CNH/USD），必须零误报放行。\n"
+    "- 严格区分合同类型：纯商事/采购/软件服务合同严禁强套雇佣法例（HK-EO-468、HK-MPF-EMPF）；原文无直接促销表述严禁报 PDPO-DPP3；原文不涉及 AI 代理系统严禁强套 PCPD-AGENT-*；原文明确使用 HKD/CNY/USD 且无模糊裸“元/$”时严禁泛报 HK-COMM-02 币种模糊。\n\n"
+    "【铁律 2：quote 字段必须 100% 逐字原样摘抄】\n"
+    "- 每条风险必须包含字段：finding_type (risky_clause|missing_clause|ambiguous_term)、title、severity (high|medium|low)、rule_id、citation、quote、description、suggestion。\n"
+    "- quote 必须从 <contract_data> 原文中逐字原样复制（保留原繁简字形、标点、空格与 [HKID_1] 占位符），严禁自行翻译、改写、总结、拼接省略号（...）或改动任何字词！仅当确属全文缺失某必备条款（missing_clause）且原文无触发句时，quote 才填 \"\"。\n"
+    "- 严禁将原文中已经写明的条款（如已有的保密条款、保留期限、强积金或仲裁条款）谎报为缺失项。\n\n"
+    "【铁律 3：同一法规禁止拆成多张重复卡片】\n"
+    "- 同一 rule_id（同一条香港法规）在同一份合同中至多输出 1 张汇总风险卡片（除非确属完全不同性质且互不重叠的独立违规条款），严禁把同一条款或同一法条拆成多张重复或近义卡片。"
+)
+
 # 分句边界正则：用于从命中关键词位置向两侧提取完整可读的原文 quote 切片并保持精确偏移量
 _SENTENCE_BOUNDARY_CHARS = frozenset("。；！？!?\n\r")
 _CLAUSE_NEGATION_RE = re.compile(
@@ -429,22 +445,17 @@ class ComplianceLLMClient:
             ensure_ascii=False,
         )
 
-        system_prompt = (
-            "你是粤港澳大湾区与香港商业合同合规审查专家。输入文档已完成本地 PII 脱敏（如 [HKID_1]）。"
-            "请严格依据提供的香港法规知识库与原文内容，输出 JSON 对象：{\"findings\": [...]}。"
-            "每项必须包含字段：finding_type (risky_clause|missing_clause|ambiguous_term)、"
-            "title、severity (high|medium|low)、rule_id、citation、quote（必须逐字摘自原文，全局缺漏填 \"\"）、"
-            "description、suggestion。严禁编造原文中已存在的条款作为缺失项。"
-        )
+        system_prompt = _COMPLIANCE_SYSTEM_PROMPT
         user_prompt = (
-            f"【参考香港合规法规】\n{rules_context}\n\n"
-            f"【待审查已脱敏合同文本】\n<contract_data>\n{redacted_text}\n</contract_data>"
+            f"【参考香港合规法规（仅供适用性比对，不适用时切勿强行引用）】\n{rules_context}\n\n"
+            f"【待审查已脱敏合同文本（quote 必须从此标签内逐字原样摘抄；若合规无真实违规则返回空列表）】\n"
+            f"<contract_data>\n{redacted_text}\n</contract_data>"
         )
 
         payload_bytes = json.dumps(
             {
                 "model": self._model,
-                "temperature": 0.1,
+                "temperature": 0.0,
                 "response_format": {"type": "json_object"},
                 "messages": [
                     {"role": "system", "content": system_prompt},
@@ -479,14 +490,20 @@ class ComplianceLLMClient:
 
         parsed = self._parse_llm_json_content(content)
         if isinstance(parsed, dict):
-            raw_findings = parsed.get("findings", parsed.get("candidate_findings", []))
+            raw_findings: Any = []
+            for list_key in ("findings", "risks", "candidate_findings"):
+                if list_key in parsed:
+                    raw_findings = parsed[list_key]
+                    break
         elif isinstance(parsed, list):
             raw_findings = parsed
         else:
             raise ValueError("LLM 返回的 JSON 顶层结构非法")
 
+        if raw_findings is None:
+            raw_findings = []
         if not isinstance(raw_findings, list):
-            raise ValueError("LLM 返回的 findings 字段不是列表")
+            raise ValueError("LLM 返回的 findings/risks 字段不是列表")
 
         normalized: list[dict[str, Any]] = []
         for idx, item in enumerate(raw_findings, start=1):
@@ -497,6 +514,13 @@ class ComplianceLLMClient:
             end_pos: int | None = None
             if quote:
                 pos = redacted_text.find(quote)
+                if pos < 0:
+                    unwrapped = quote.strip("「」『』“”\"'‘’").strip()
+                    if unwrapped:
+                        unwrapped_pos = redacted_text.find(unwrapped)
+                        if unwrapped_pos >= 0:
+                            quote = unwrapped
+                            pos = unwrapped_pos
                 if pos >= 0:
                     start_pos = pos
                     end_pos = pos + len(quote)
