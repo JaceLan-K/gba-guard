@@ -164,13 +164,45 @@
     <section class="split-workbench" aria-label="Compliance Review Split Workbench">
       <!-- 左侧栏：审查结果与治理面板 -->
       <div class="left-pane" id="left-governance-pane">
-        <!-- 审查加载状态卡 -->
+        <!-- 审查加载状态卡：5 步 Agent 动态流水线进度条与实时耗时计时器 -->
         <div class="card loading-card" id="review-loading-card" hidden>
-          <div class="spinner" aria-hidden="true"></div>
-          <div class="loading-title" data-i18n="loadingTitle">正在執行 PCPD 合規安全審查流水線...</div>
-          <div class="loading-steps" data-i18n="loadingSteps">
-            ① 提示詞注入掃描 → ② 香港 PII 本地可逆脫敏 → ③ MCP 確定性校驗 → ④ Verifier 防幻覺覆核 → ⑤ SHA-256 審計上鏈
+          <div class="loading-header">
+            <div class="loading-title-group">
+              <div class="spinner spinner-sm" aria-hidden="true"></div>
+              <div class="loading-title" data-i18n="loadingTitle">正在執行 PCPD 合規安全審查流水線...</div>
+            </div>
+            <span class="loading-timer-badge" id="review-loading-timer" aria-live="off">0.0s</span>
           </div>
+          <div class="pipeline-progress-track" aria-hidden="true">
+            <div class="pipeline-progress-bar" id="review-pipeline-bar"></div>
+          </div>
+          <ol class="pipeline-stepper" id="review-pipeline-stepper">
+            <li class="pipeline-step is-active" data-step-index="0">
+              <span class="pipeline-step-icon" aria-hidden="true">⏳</span>
+              <span class="pipeline-step-label" data-i18n="pipelineStep1">① 防注入掃描</span>
+              <span class="pipeline-step-state">執行中</span>
+            </li>
+            <li class="pipeline-step is-pending" data-step-index="1">
+              <span class="pipeline-step-icon" aria-hidden="true">○</span>
+              <span class="pipeline-step-label" data-i18n="pipelineStep2">② 香港 PII 本地脫敏</span>
+              <span class="pipeline-step-state">待執行</span>
+            </li>
+            <li class="pipeline-step is-pending" data-step-index="2">
+              <span class="pipeline-step-icon" aria-hidden="true">○</span>
+              <span class="pipeline-step-label" data-i18n="pipelineStep3">③ 法規 RAG 與 MCP 確定性算術</span>
+              <span class="pipeline-step-state">待執行</span>
+            </li>
+            <li class="pipeline-step is-pending" data-step-index="3">
+              <span class="pipeline-step-icon" aria-hidden="true">○</span>
+              <span class="pipeline-step-label" data-i18n="pipelineStep4">④ Verifier 反幻覺覆核</span>
+              <span class="pipeline-step-state">待執行</span>
+            </li>
+            <li class="pipeline-step is-pending" data-step-index="4">
+              <span class="pipeline-step-icon" aria-hidden="true">○</span>
+              <span class="pipeline-step-label" data-i18n="pipelineStep5">⑤ SHA-256 審計上鏈</span>
+              <span class="pipeline-step-state">待執行</span>
+            </li>
+          </ol>
         </div>
 
         <!-- 初始待命空状态卡 -->

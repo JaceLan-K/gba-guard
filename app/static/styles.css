@@ -804,11 +804,30 @@ body {
   top: 74px;
 }
 
-/* 加载与空状态 */
-.loading-card,
+/* 加载与空状态（5 步 Agent 动态流水线进度条 + 实时耗时计时器） */
+.loading-card {
+  text-align: left;
+  padding: 18px 20px;
+}
+
 .empty-state-card {
   text-align: center;
   padding: 36px 22px;
+}
+
+.loading-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+
+.loading-title-group {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-width: 0;
 }
 
 .spinner {
@@ -819,6 +838,14 @@ body {
   border-top-color: var(--navy-700);
   border-radius: 50%;
   animation: spin 0.75s linear infinite;
+}
+
+.spinner.spinner-sm {
+  width: 20px;
+  height: 20px;
+  margin: 0;
+  border-width: 2.5px;
+  flex-shrink: 0;
 }
 
 @keyframes spin {
@@ -833,6 +860,150 @@ body {
   font-size: 0.98rem;
   font-weight: 700;
   color: var(--navy-900);
+}
+
+.loading-card .loading-title {
+  margin: 0;
+  font-size: 0.95rem;
+}
+
+.loading-timer-badge {
+  font-family: var(--font-mono);
+  font-size: 0.81rem;
+  font-weight: 700;
+  font-variant-numeric: tabular-nums;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: var(--navy-50);
+  color: var(--navy-800);
+  border: 1px solid #bfd4f2;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pipeline-progress-track {
+  width: 100%;
+  height: 7px;
+  background: #e2e8f0;
+  border-radius: 999px;
+  overflow: hidden;
+  margin-bottom: 13px;
+}
+
+.pipeline-progress-bar {
+  height: 100%;
+  width: 14%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--navy-700) 0%, #2563eb 60%, var(--green-600) 100%);
+  transition: width 0.38s cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.pipeline-stepper {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.pipeline-step {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 12px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border-light);
+  background: var(--bg-subtle);
+  transition: background 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease, opacity 0.2s ease;
+}
+
+.pipeline-step.is-pending {
+  opacity: 0.68;
+}
+
+.pipeline-step.is-active {
+  background: var(--navy-50);
+  border-color: #93c5fd;
+  box-shadow: 0 2px 8px rgba(37, 99, 235, 0.1);
+  opacity: 1;
+}
+
+.pipeline-step.is-done {
+  background: var(--green-50);
+  border-color: var(--green-border);
+  opacity: 1;
+}
+
+.pipeline-step-icon {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 0.74rem;
+  font-weight: 800;
+  flex-shrink: 0;
+  background: #e2e8f0;
+  color: var(--text-muted);
+}
+
+.pipeline-step.is-active .pipeline-step-icon {
+  background: var(--navy-700);
+  color: #ffffff;
+  animation: stepIconPulse 1.2s ease-in-out infinite;
+}
+
+.pipeline-step.is-done .pipeline-step-icon {
+  background: var(--green-600);
+  color: #ffffff;
+}
+
+@keyframes stepIconPulse {
+  0%,
+  100% {
+    box-shadow: 0 0 0 0 rgba(27, 77, 137, 0.28);
+  }
+  50% {
+    box-shadow: 0 0 0 5px rgba(27, 77, 137, 0);
+  }
+}
+
+.pipeline-step-label {
+  flex: 1;
+  font-size: 0.83rem;
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.pipeline-step.is-active .pipeline-step-label {
+  color: var(--navy-900);
+  font-weight: 700;
+}
+
+.pipeline-step.is-done .pipeline-step-label {
+  color: var(--green-700);
+}
+
+.pipeline-step-state {
+  font-size: 0.72rem;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: #e2e8f0;
+  color: var(--text-muted);
+  white-space: nowrap;
+}
+
+.pipeline-step.is-active .pipeline-step-state {
+  background: #dbeafe;
+  color: #1e40af;
+}
+
+.pipeline-step.is-done .pipeline-step-state {
+  background: var(--green-100);
+  color: var(--green-700);
 }
 
 .loading-steps,
@@ -949,6 +1120,29 @@ body {
 }
 
 /* 2) 综合风险评分仪表卡片 */
+.score-card-header {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.score-header-title-group {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+
+.report-export-actions {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+
+.print-report-meta {
+  display: none;
+}
+
 .score-top-row {
   display: flex;
   align-items: center;
@@ -1066,6 +1260,17 @@ body {
   margin-bottom: 11px;
 }
 
+.subcard-header.mcp-card-header {
+  margin-bottom: 4px;
+}
+
+.mcp-card-hint {
+  margin: 0 0 11px;
+  font-size: 0.77rem;
+  color: var(--text-muted);
+  line-height: 1.45;
+}
+
 .subcard-title {
   margin: 0;
   font-size: 0.94rem;
@@ -1085,6 +1290,7 @@ body {
   border-radius: var(--radius-sm);
   padding: 10px 12px;
   background: var(--bg-subtle);
+  cursor: default;
 }
 
 .mcp-item.mcp-failed-high {
@@ -1175,6 +1381,32 @@ body {
   border-color: var(--navy-700);
   background: #f5f9ff;
   box-shadow: 0 0 0 2px rgba(27, 77, 137, 0.2), var(--shadow-md);
+}
+
+/* 全局缺失条款卡片：非原文定位项，普通指针，虚线外框与专属徽章 */
+.finding-card.finding-card-global {
+  cursor: default;
+  background: linear-gradient(180deg, #ffffff 0%, #f8fafc 100%);
+  border-style: dashed;
+  border-left-style: solid;
+}
+
+.finding-card.finding-card-global:hover {
+  border-color: var(--border-strong);
+  box-shadow: none;
+  transform: none;
+}
+
+.badge-global-missing {
+  background: #f1f5f9;
+  color: #334155;
+  border: 1px dashed #94a3b8;
+}
+
+.finding-global-note {
+  font-size: 0.72rem;
+  font-weight: 500;
+  color: var(--text-muted);
 }
 
 .finding-top {
@@ -1752,5 +1984,154 @@ mark.clause-highlight.hl-shield {
   .audit-hashes-col {
     grid-column: 1 / -1;
     flex-wrap: wrap;
+  }
+}
+
+/* ==================== 专版打印 / 另存 PDF 合规审查单样式 ==================== */
+@media print {
+  @page {
+    size: A4;
+    margin: 14mm 12mm;
+  }
+
+  body {
+    background: #ffffff !important;
+    color: #0f172a !important;
+    font-size: 10pt;
+    line-height: 1.48;
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+
+  /* 隐藏顶部导航切换按钮、输入上传区、交互操作按钮、悬浮提示与右侧超长原文面板（防止任何还原明文进入 PDF） */
+  .lang-switcher,
+  .topbar button,
+  .intake-section,
+  #global-alert-wrapper,
+  #toast-stack,
+  .right-pane,
+  #review-loading-card,
+  #left-empty-card,
+  .report-export-actions,
+  .no-print,
+  .finding-suggestion-header .btn,
+  .hitl-form-grid,
+  .audit-actions,
+  .finding-locate-tag,
+  .findings-click-tip {
+    display: none !important;
+  }
+
+  /* 顶部栏切换为正式白底深蓝边页眉 */
+  .topbar {
+    position: static !important;
+    background: #ffffff !important;
+    color: #0a2540 !important;
+    border-bottom: 2px solid #0a2540 !important;
+    box-shadow: none !important;
+  }
+
+  .topbar-inner {
+    padding: 0 0 10px !important;
+  }
+
+  .brand-logo {
+    background: #f0f6ff !important;
+    border-color: #bfd4f2 !important;
+  }
+
+  .brand-name,
+  .metric-value {
+    color: #0a2540 !important;
+  }
+
+  .brand-subtitle,
+  .metric-label {
+    color: #334155 !important;
+  }
+
+  .brand-tag {
+    background: #f0f6ff !important;
+    color: #12365d !important;
+    border-color: #bfd4f2 !important;
+  }
+
+  .metric-pill {
+    background: #f8fafd !important;
+    border: 1px solid #cbd5e1 !important;
+    color: #0f172a !important;
+  }
+
+  /* 单栏正式合规报告排版 */
+  .workspace-container {
+    max-width: 100% !important;
+    padding: 12px 0 0 !important;
+    gap: 12px !important;
+  }
+
+  .split-workbench {
+    display: block !important;
+  }
+
+  .left-pane,
+  .governance-stack {
+    gap: 11px !important;
+  }
+
+  /* 显示专版打印元数据摘要栏（会话 ID、审查时间、脱敏占位符统计） */
+  .print-report-meta {
+    display: grid !important;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 5px 16px;
+    padding: 9px 12px;
+    margin-bottom: 10px;
+    border: 1px solid #cbd5e1;
+    border-radius: 6px;
+    background: #f8fafd;
+    font-size: 0.78rem;
+    color: #1e293b;
+  }
+
+  .print-meta-item strong {
+    color: #0a2540;
+  }
+
+  .card {
+    box-shadow: none !important;
+    border: 1px solid #cbd5e1 !important;
+    padding: 13px 15px !important;
+  }
+
+  /* 防止单张条款卡片、MCP 条目、审计行被跨页截断，同时允许长容器正常分页 */
+  #verified-findings-card,
+  #mcp-checks-card,
+  #audit-chain-section {
+    break-inside: auto;
+    page-break-inside: auto;
+  }
+
+  #risk-gauge-card,
+  #hitl-approval-card,
+  .hallucination-shield-card,
+  .injection-blocked-banner,
+  .injection-warn-banner,
+  .finding-card,
+  .mcp-item,
+  .audit-event-row {
+    break-inside: avoid;
+    page-break-inside: avoid;
+  }
+
+  /* 展开内部滚动容器，确保所有告警与审计记录完整打印 */
+  .inj-findings-list,
+  .audit-timeline {
+    max-height: none !important;
+    overflow: visible !important;
+  }
+
+  .app-footer {
+    padding: 10px 0 0 !important;
+    border-top: 1px solid #cbd5e1;
+    margin-top: 8px;
   }
 }

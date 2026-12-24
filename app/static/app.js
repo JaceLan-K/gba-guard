@@ -1,7 +1,7 @@
 /**
  * GBA-Guard Day 5 繁 / 简 / 英三语左右分栏 Web 工作台前端核心逻辑
  * - 零打包依赖纯原生 ES6+
- * - 100% 纯 DOM 文本节点渲染（严禁拼接未转义 innerHTML，彻底杜绝合同正文与动态字段 XSS）
+ * - 100% 纯 DOM 文本节点安全构建（全程使用 createElement / createTextNode / textContent，彻底杜绝合同正文与动态字段 XSS）
  * - 完整对接 /api/v1/demo-cases, /review, /review-file, /approvals/{id}/decision,
  *   /sessions/{id}/restore, /sessions/{id}/pii, /audit/verify, /audit/events
  */
@@ -141,6 +141,50 @@
       invalidDetJsonMsg: "附加 MCP 確定性校驗參數不是合法的 JSON 對象，請檢查括號與引號格式",
       networkErrorMsg: "網絡連接失敗或服務未啟動，請確認 FastAPI 服務正在運行",
       footerText: "GBA-Guard RegTech Workbench · 本地可逆 PII 脫敏 · 零寬防注入短路 · MCP 確定性校驗 · Verifier 防幻覺 · HITL 熔斷與 SHA-256 審計鏈",
+      pipelineStep1: "① 防注入掃描",
+      pipelineStep2: "② 香港 PII 本地脫敏",
+      pipelineStep3: "③ 法規 RAG 與 MCP 確定性算術",
+      pipelineStep4: "④ Verifier 反幻覺覆核",
+      pipelineStep5: "⑤ SHA-256 審計上鏈",
+      stepStatePending: "待執行",
+      stepStateRunning: "執行中",
+      stepStateDone: "已完成",
+      mcpDeterministicHint: "由純 Python 確定性工具精算核對，非原文點擊定位項",
+      globalMissingBadge: "📌 全局缺失條款 · 全文未見",
+      globalMissingNoAnchor: "全文級缺漏 · 無跳轉段落",
+      btnExportMarkdown: "📥 導出 Markdown 報告",
+      btnPrintPdf: "🖨️ 列印 / 保存 PDF",
+      exportMdSuccessToast: "已導出合規審查報告：{filename}",
+      reportTitle: "GBA-Guard 合規安全審查報告",
+      reportSubtitle: "對齊香港私隱專員公署（PCPD）2026.8《代理式人工智能指引》｜零敏感明文外發",
+      rptSessionId: "會話 ID",
+      rptReviewTime: "審查時間",
+      rptSourceInfo: "輸入來源",
+      rptRiskScoreLevel: "綜合風險分與等級",
+      rptEngineMode: "分析模式",
+      rptExecSummary: "Verifier 綜合結論",
+      rptSecPii: "1. 已脫敏香港 PII 佔位符統計（零敏感明文）",
+      rptPiiTotalLine: "脫敏替換總數：{total} 處｜去重唯一敏感實體：{unique} 個",
+      rptPiiNone: "本次文檔未檢出香港 5 類敏感個人或機構資料。",
+      rptPiiVaultState: "內存私隱映射狀態",
+      rptPiiVaultPurged: "已徹底物理銷毀（HTTP 404 保護已生效）",
+      rptPiiVaultIsolated: "僅駐留本機易失內存（未寫入報告與磁盤）",
+      rptSecInjection: "2. 第一道防線：提示詞注入檢測狀態",
+      rptInjHits: "命中規則數",
+      rptSecMcp: "3. MCP 確定性合規硬校驗結果",
+      rptSecFindings: "4. 經 Verifier 核實的合規風險條款",
+      rptRuleId: "法規 ID",
+      rptClauseSpan: "原文定位",
+      rptSecHallucinations: "5. Verifier 反幻覺攔截統計",
+      rptHallucinationCount: "已攔截大模型幻覺條目數：{count} 條",
+      rptSecHitl: "6. HITL 人工審批熔斷狀態",
+      rptTicketId: "審批工單號",
+      rptTicketStatus: "工單狀態",
+      rptSecAudit: "7. SHA-256 防篡改審計鏈校驗狀態",
+      rptAuditStatus: "審計鏈完整性",
+      rptAuditHeadHash: "最新鏈頭 SHA-256 哈希",
+      rptAuditTotalEvents: "審計鏈總事件數",
+      rptAuditSessionLatest: "當前會話最新審計區塊",
     },
 
     zh_cn: {
@@ -273,6 +317,50 @@
       invalidDetJsonMsg: "附加 MCP 确定性校验参数不是合法的 JSON 对象，请检查括号与引号格式",
       networkErrorMsg: "网络连接失败或服务未启动，请确认 FastAPI 服务正在运行",
       footerText: "GBA-Guard RegTech Workbench · 本地可逆 PII 脱敏 · 零宽防注入短路 · MCP 确定性校验 · Verifier 防幻觉 · HITL 熔断与 SHA-256 审计链",
+      pipelineStep1: "① 防注入扫描",
+      pipelineStep2: "② 香港 PII 本地脱敏",
+      pipelineStep3: "③ 法规 RAG 与 MCP 确定性算术",
+      pipelineStep4: "④ Verifier 反幻觉复核",
+      pipelineStep5: "⑤ SHA-256 审计上链",
+      stepStatePending: "待执行",
+      stepStateRunning: "执行中",
+      stepStateDone: "已完成",
+      mcpDeterministicHint: "由纯 Python 确定性工具精算核对，非原文点击定位项",
+      globalMissingBadge: "📌 全局缺失条款 · 全文未见",
+      globalMissingNoAnchor: "全文级缺漏 · 无跳转段落",
+      btnExportMarkdown: "📥 导出 Markdown 报告",
+      btnPrintPdf: "🖨️ 打印 / 保存 PDF",
+      exportMdSuccessToast: "已导出合规审查报告：{filename}",
+      reportTitle: "GBA-Guard 合规安全审查报告",
+      reportSubtitle: "对齐香港私隐专员公署（PCPD）2026.8《代理式人工智能指引》｜零敏感明文外发",
+      rptSessionId: "会话 ID",
+      rptReviewTime: "审查时间",
+      rptSourceInfo: "输入来源",
+      rptRiskScoreLevel: "综合风险分与等级",
+      rptEngineMode: "分析模式",
+      rptExecSummary: "Verifier 综合结论",
+      rptSecPii: "1. 已脱敏香港 PII 占位符统计（零敏感明文）",
+      rptPiiTotalLine: "脱敏替换总数：{total} 处｜去重唯一敏感实体：{unique} 个",
+      rptPiiNone: "本次文档未检出香港 5 类敏感个人或机构资料。",
+      rptPiiVaultState: "内存隐私映射状态",
+      rptPiiVaultPurged: "已彻底物理销毁（HTTP 404 保护已生效）",
+      rptPiiVaultIsolated: "仅驻留本机易失内存（未写入报告与磁盘）",
+      rptSecInjection: "2. 第一道防线：提示词注入检测状态",
+      rptInjHits: "命中规则数",
+      rptSecMcp: "3. MCP 确定性合规硬校验结果",
+      rptSecFindings: "4. 经 Verifier 核实的合规风险条款",
+      rptRuleId: "法规 ID",
+      rptClauseSpan: "原文定位",
+      rptSecHallucinations: "5. Verifier 反幻觉拦截统计",
+      rptHallucinationCount: "已拦截大模型幻觉条目数：{count} 条",
+      rptSecHitl: "6. HITL 人工审批熔断状态",
+      rptTicketId: "审批工单号",
+      rptTicketStatus: "工单状态",
+      rptSecAudit: "7. SHA-256 防篡改审计链校验状态",
+      rptAuditStatus: "审计链完整性",
+      rptAuditHeadHash: "最新链头 SHA-256 哈希",
+      rptAuditTotalEvents: "审计链总事件数",
+      rptAuditSessionLatest: "当前会话最新审计区块",
     },
 
     en: {
@@ -405,12 +493,62 @@
       invalidDetJsonMsg: "Optional MCP deterministic payload must be a valid JSON object",
       networkErrorMsg: "Network request failed. Please verify the FastAPI backend is running.",
       footerText: "GBA-Guard RegTech Workbench · Local Reversible HK PII Redaction · Prompt Injection Short-Circuit · MCP Decimal Checks · Anti-Hallucination Verifier · SHA-256 Audit Chain",
+      pipelineStep1: "① Prompt Injection Scan",
+      pipelineStep2: "② Local HK PII Redaction",
+      pipelineStep3: "③ Legal RAG & MCP Deterministic Math",
+      pipelineStep4: "④ Anti-Hallucination Verifier",
+      pipelineStep5: "⑤ SHA-256 Audit Chaining",
+      stepStatePending: "Pending",
+      stepStateRunning: "Running",
+      stepStateDone: "Completed",
+      mcpDeterministicHint: "Verified by pure Python deterministic tools — not a clickable source-text anchor",
+      globalMissingBadge: "📌 Global Missing Clause · Not Found in Text",
+      globalMissingNoAnchor: "Document-wide omission · No span anchor",
+      btnExportMarkdown: "📥 Export Markdown Report",
+      btnPrintPdf: "🖨️ Print / Save PDF",
+      exportMdSuccessToast: "Exported compliance report: {filename}",
+      reportTitle: "GBA-Guard Compliance & Security Review Report",
+      reportSubtitle: "Aligned with HK PCPD Aug 2026 Agentic AI Guidance | Zero Raw PII Exfiltration",
+      rptSessionId: "Session ID",
+      rptReviewTime: "Review Timestamp",
+      rptSourceInfo: "Input Source",
+      rptRiskScoreLevel: "Overall Risk Score & Level",
+      rptEngineMode: "Analysis Engine",
+      rptExecSummary: "Verifier Executive Summary",
+      rptSecPii: "1. Redacted HK PII Placeholder Statistics (Zero Raw Plaintext)",
+      rptPiiTotalLine: "Total Redactions: {total} | Unique Sensitive Entities: {unique}",
+      rptPiiNone: "No HK sensitive PII entities detected in this document.",
+      rptPiiVaultState: "In-Memory Vault Status",
+      rptPiiVaultPurged: "Permanently Purged (HTTP 404 Protection Active)",
+      rptPiiVaultIsolated: "Isolated in Local Volatile Memory (Never Persisted or Exported)",
+      rptSecInjection: "2. First Line of Defense: Prompt Injection Scan",
+      rptInjHits: "Matched Rules Count",
+      rptSecMcp: "3. MCP Deterministic Compliance Check Results",
+      rptSecFindings: "4. Compliance Risk Findings Verified by Verifier",
+      rptRuleId: "Rule ID",
+      rptClauseSpan: "Clause Anchor",
+      rptSecHallucinations: "5. Verifier Anti-Hallucination Filtering Summary",
+      rptHallucinationCount: "Hallucinated Candidate Findings Blocked: {count}",
+      rptSecHitl: "6. HITL Human-in-the-Loop Approval Status",
+      rptTicketId: "Ticket ID",
+      rptTicketStatus: "Ticket Status",
+      rptSecAudit: "7. SHA-256 Tamper-Evident Audit Chain Verification",
+      rptAuditStatus: "Chain Integrity",
+      rptAuditHeadHash: "Latest Head SHA-256 Hash",
+      rptAuditTotalEvents: "Total Chained Events",
+      rptAuditSessionLatest: "Latest Session Audit Block",
     },
   };
 
   const PII_TOKEN_REGEX = /\[(?:HKID|HK_PHONE|HK_BR|BANK_ACC|EMAIL)_\d+\]/g;
   const ZERO_WIDTH_REGEX = /[\u180e\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
   const ZERO_WIDTH_TEST_REGEX = /[\u180e\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/;
+
+  // 5 步 Agent 动态进度条阶段推进时间点（ms）与进度百分比（每次结束或重入时强制清理定时器，防止叠加泄漏）
+  const PIPELINE_STAGE_DELAYS_MS = [450, 1200, 2800, 4600];
+  const PIPELINE_PROGRESS_PCTS = [16, 36, 60, 82, 95];
+  let loadingIntervalId = null;
+  let loadingTimeoutIds = [];
 
   // ==================== 全局前端状态 ====================
   const state = {
@@ -419,12 +557,17 @@
     demoCases: [],
     activeCaseId: null,
     currentReview: null,
-    knownRawText: null, // 已知原始输入（来自演示样例/手动粘贴/或成功授权还原），辅助跨视图精确字符锚定
+    lastReviewedAt: null,
+    isLoading: false,
+    loadingStepIndex: 0,
+    loadingStartedAt: 0,
+    knownRawText: null, // 已知原始输入（来自演示样例/手动粘贴/或成功授权还原），仅辅助右侧跨视图字符锚定，严禁导出
     restoredText: null,
     viewMode: "redacted", // "redacted" | "restored"
     isPurged: false,
     activeHighlight: null, // { id, sourceType, start, end, quote, maskedSnippet, ruleName, style }
     auditScope: "all", // "all" | "session"
+    auditVerify: null,
     auditVerifyResult: null,
     auditEvents: [],
   };
@@ -631,6 +774,7 @@
     state.lang = newLang;
     localStorage.setItem("gba_guard_lang", newLang);
     applyStaticTranslations();
+    updatePipelineStepperUI(state.loadingStepIndex);
     renderDemoCases();
     updateTopbarMetrics();
     if (state.currentReview) {
@@ -826,17 +970,95 @@
     return parsed;
   }
 
+  /**
+   * 彻底清理审查进度条的所有 setInterval 与 setTimeout，防止多次审查后定时器叠加泄漏
+   */
+  function clearLoadingTimers() {
+    if (loadingIntervalId !== null) {
+      window.clearInterval(loadingIntervalId);
+      loadingIntervalId = null;
+    }
+    if (loadingTimeoutIds.length > 0) {
+      loadingTimeoutIds.forEach((tid) => window.clearTimeout(tid));
+      loadingTimeoutIds = [];
+    }
+  }
+
+  /**
+   * 同步更新 5 步 Agent 流水线进度条宽度、阶段状态图标（○ / ⏳ / ✓）与三语状态文案
+   */
+  function updatePipelineStepperUI(activeStepIdx) {
+    const barEl = document.getElementById("review-pipeline-bar");
+    const stepperEl = document.getElementById("review-pipeline-stepper");
+    if (!stepperEl) return;
+
+    const clampedIdx = Math.max(0, Math.min(4, Number(activeStepIdx) || 0));
+    if (barEl) {
+      barEl.style.width = `${PIPELINE_PROGRESS_PCTS[clampedIdx]}%`;
+    }
+
+    const stepNodes = stepperEl.querySelectorAll(".pipeline-step");
+    stepNodes.forEach((stepEl, idx) => {
+      const iconEl = stepEl.querySelector(".pipeline-step-icon");
+      const stateEl = stepEl.querySelector(".pipeline-step-state");
+      stepEl.classList.remove("is-pending", "is-active", "is-done");
+
+      if (idx < clampedIdx) {
+        stepEl.classList.add("is-done");
+        if (iconEl) iconEl.textContent = "✓";
+        if (stateEl) stateEl.textContent = t("stepStateDone");
+      } else if (idx === clampedIdx) {
+        stepEl.classList.add("is-active");
+        if (iconEl) iconEl.textContent = "⏳";
+        if (stateEl) stateEl.textContent = t("stepStateRunning");
+      } else {
+        stepEl.classList.add("is-pending");
+        if (iconEl) iconEl.textContent = "○";
+        if (stateEl) stateEl.textContent = t("stepStatePending");
+      }
+    });
+  }
+
+  /**
+   * 切换审查等待状态：启动 5 步 Agent 流水线平滑推进与右上角实时耗时计时器，结束时清理全部定时器
+   */
   function setReviewLoading(isLoading) {
+    clearLoadingTimers();
+    state.isLoading = Boolean(isLoading);
+
     const loadingCard = document.getElementById("review-loading-card");
     const emptyCard = document.getElementById("left-empty-card");
     const resultsBox = document.getElementById("governance-results");
     const submitBtn = document.getElementById("btn-submit-text");
+    const timerEl = document.getElementById("review-loading-timer");
 
     loadingCard.hidden = !isLoading;
     submitBtn.disabled = isLoading;
     if (isLoading) {
       emptyCard.hidden = true;
       resultsBox.hidden = true;
+      state.loadingStepIndex = 0;
+      state.loadingStartedAt = performance.now();
+      if (timerEl) timerEl.textContent = "0.0s";
+      updatePipelineStepperUI(0);
+
+      loadingIntervalId = window.setInterval(() => {
+        if (!state.isLoading) return;
+        const elapsedSec = (performance.now() - state.loadingStartedAt) / 1000;
+        if (timerEl) {
+          timerEl.textContent = `${elapsedSec.toFixed(1)}s`;
+        }
+      }, 100);
+
+      PIPELINE_STAGE_DELAYS_MS.forEach((delayMs, offsetIdx) => {
+        const nextStepIdx = offsetIdx + 1;
+        const tid = window.setTimeout(() => {
+          if (!state.isLoading) return;
+          state.loadingStepIndex = nextStepIdx;
+          updatePipelineStepperUI(nextStepIdx);
+        }, delayMs);
+        loadingTimeoutIds.push(tid);
+      });
     } else if (state.currentReview) {
       emptyCard.hidden = true;
       resultsBox.hidden = false;
@@ -849,6 +1071,7 @@
   function applyReviewResponse(reviewData, knownRawText = null) {
     hideGlobalAlert();
     state.currentReview = reviewData;
+    state.lastReviewedAt = new Date().toISOString();
     state.knownRawText = knownRawText;
     state.restoredText = null;
     state.viewMode = "redacted";
@@ -1065,7 +1288,289 @@
     );
   }
 
-  // 2) 综合风险评分仪表与 Verifier 总结卡片
+  /**
+   * 获取当前会话的标准化审查时间（优先读取审计链 review_completed 时间戳，兜底取本地记录的 ISO 时间）
+   */
+  function resolveReviewTimestamp(rev) {
+    let isoStr = state.lastReviewedAt;
+    if (rev && rev.session_id && Array.isArray(state.auditEvents)) {
+      const sessionEv = state.auditEvents.find(
+        (ev) => ev.session_id === rev.session_id && ev.event_type === "review_completed" && ev.timestamp
+      ) || state.auditEvents.find((ev) => ev.session_id === rev.session_id && ev.timestamp);
+      if (sessionEv && sessionEv.timestamp) {
+        isoStr = sessionEv.timestamp;
+      }
+    }
+    if (!isoStr) {
+      isoStr = new Date().toISOString();
+    }
+    return isoStr.replace("T", " ").slice(0, 19) + " UTC";
+  }
+
+  /**
+   * 构建零敏感明文的合规审查 Markdown 报告（严格仅读取已脱敏统计与审计哈希，绝不触碰 restoredText / knownRawText）
+   */
+  function buildComplianceMarkdownReport() {
+    const rev = state.currentReview;
+    if (!rev) return "";
+
+    const report = rev.review_report || {};
+    const score = Number(report.risk_score || 0);
+    const level = String(report.risk_level || "low").toLowerCase();
+    const levelLabel =
+      level === "high" ? t("riskHigh") : level === "medium" ? t("riskMedium") : t("riskLow");
+    const meta = rev.analysis_metadata || {};
+
+    let modeText = t("metaModeFallback");
+    if (rev.llm_skipped || meta.mode === "skipped_due_to_injection") {
+      modeText = t("metaModeSkipped");
+    } else if (meta.mode === "llm") {
+      modeText = t("metaModeLlm");
+    }
+
+    const reviewTimeStr = resolveReviewTimestamp(rev);
+    const sourceDesc = rev.case_id
+      ? `${rev.source_type || "demo_case"} (${rev.case_id})`
+      : rev.filename
+        ? `${rev.source_type || "file"} (${rev.filename})`
+        : rev.source_type || "text";
+
+    const lines = [
+      `# ${t("reportTitle")}`,
+      "",
+      `> ${t("reportSubtitle")}`,
+      "",
+      `- **${t("rptSessionId")}**: \`${rev.session_id}\``,
+      `- **${t("rptReviewTime")}**: ${reviewTimeStr}`,
+      `- **${t("rptSourceInfo")}**: \`${sourceDesc}\``,
+      `- **${t("rptRiskScoreLevel")}**: **${score} / 100** (${levelLabel})`,
+      `- **${t("rptEngineMode")}**: ${modeText}`,
+    ];
+
+    if (report.summary) {
+      lines.push(`- **${t("rptExecSummary")}**: ${report.summary}`);
+    }
+
+    // 1. 已脱敏香港 PII 占位符统计（严格只写实体类型计数与占位符掩码格式，严禁写入任何敏感明文）
+    lines.push("", `## ${t("rptSecPii")}`, "");
+    lines.push(
+      `- ${t("rptPiiTotalLine", {
+        total: rev.total_redactions ?? 0,
+        unique: rev.unique_entities ?? 0,
+      })}`
+    );
+    lines.push(
+      `- **${t("rptPiiVaultState")}**: ${
+        state.isPurged ? t("rptPiiVaultPurged") : t("rptPiiVaultIsolated")
+      }`
+    );
+
+    const piiSummary = rev.pii_summary || {};
+    const activePiiEntries = Object.entries(piiSummary).filter(([, cnt]) => Number(cnt) > 0);
+    if (activePiiEntries.length === 0) {
+      lines.push(`- ${t("rptPiiNone")}`);
+    } else {
+      activePiiEntries.forEach(([entityType, count]) => {
+        lines.push(`- \`[${entityType}_*]\`: ×${count}`);
+      });
+    }
+
+    // 2. 防注入检测状态
+    const inj = rev.injection_result || {};
+    const injFindings = Array.isArray(inj.findings) ? inj.findings : [];
+    let injStatusText = t("statusInjPassed");
+    if (inj.blocked) {
+      injStatusText = `${t("statusInjBlocked")} (${t("injShortCircuitTag")})`;
+    } else if (inj.hit_count > 0) {
+      injStatusText = t("statusInjWarn");
+    }
+
+    lines.push("", `## ${t("rptSecInjection")}`, "");
+    lines.push(`- **${t("metricInjLabel")}**: ${injStatusText}`);
+    lines.push(`- **${t("rptInjHits")}**: ${inj.hit_count ?? 0}`);
+    if (inj.recommended_action) {
+      lines.push(`- ${inj.recommended_action}`);
+    }
+    injFindings.forEach((inf) => {
+      lines.push(
+        `  - \`${inf.rule_name || "rule"}\` [${String(inf.severity || "low").toUpperCase()}] (${
+          inf.category || ""
+        }): ${inf.description || ""}`
+      );
+    });
+
+    // 3. MCP 确定性校验结果
+    const detList = Array.isArray(rev.deterministic_results) ? rev.deterministic_results : [];
+    lines.push("", `## ${t("rptSecMcp")}`, "");
+    if (detList.length === 0) {
+      lines.push(t("mcpEmptyText"));
+    } else {
+      detList.forEach((item, idx) => {
+        const passed = Boolean(item.passed);
+        const toolKey = `tool_${item.tool_name}`;
+        const friendlyName = I18N[state.lang][toolKey] ? t(toolKey) : item.tool_name;
+        const ruleTag =
+          Array.isArray(item.rule_ids) && item.rule_ids.length > 0
+            ? ` | ${t("rptRuleId")}: \`${item.rule_ids.join(", ")}\``
+            : "";
+        lines.push(
+          `### 3.${idx + 1} ${friendlyName} (\`${item.tool_name}\`) — ${
+            passed ? t("mcpPassed") : t("mcpFailed")
+          }${ruleTag}`
+        );
+        if (item.summary) {
+          lines.push(`- ${item.summary}`);
+        }
+        if (Array.isArray(item.issues) && item.issues.length > 0) {
+          item.issues.forEach((iss) => {
+            lines.push(`  - ${iss}`);
+          });
+        }
+      });
+    }
+
+    // 4. 通过 Verifier 的合规风险条款（含法规 ID、依据、修改建议）
+    const findings = Array.isArray(report.verified_findings) ? report.verified_findings : [];
+    lines.push("", `## ${t("rptSecFindings")} (${findings.length})`, "");
+    if (findings.length === 0) {
+      lines.push(rev.llm_skipped ? t("findingsEmptyBlocked") : t("findingsEmptyClean"));
+    } else {
+      findings.forEach((f, idx) => {
+        const sev = String(f.severity || "medium").toLowerCase();
+        const sevLabel =
+          sev === "high" ? t("riskHigh") : sev === "medium" ? t("riskMedium") : t("riskLow");
+        const hasSpan = Number.isInteger(f.start) && Number.isInteger(f.end) && f.end > f.start;
+        const spanLabel = hasSpan ? `[${f.start}..${f.end}]` : t("globalMissingBadge");
+
+        lines.push(`### 4.${idx + 1} [${sevLabel}] ${f.title || ""}`);
+        lines.push(
+          `- **${t("rptRuleId")}**: \`${f.rule_id || "—"}\`${
+            f.finding_id ? ` (\`${f.finding_id}\`)` : ""
+          } | **${t("rptClauseSpan")}**: ${spanLabel}`
+        );
+        if (f.description) {
+          lines.push(`- ${f.description}`);
+        }
+        lines.push(`- **${t("citationLabel")}** ${f.citation || "—"}`);
+        lines.push(`- **${t("suggestionLabel")}** ${f.suggestion || "—"}`);
+        lines.push("");
+      });
+    }
+
+    // 5. Verifier 拦截的幻觉条目数
+    const filtered = Array.isArray(report.filtered_hallucinations)
+      ? report.filtered_hallucinations
+      : [];
+    const stats = report.stats || {};
+    const hallucinationCount = stats.filtered_hallucination_count ?? filtered.length;
+    lines.push(`## ${t("rptSecHallucinations")}`, "");
+    lines.push(`- ${t("rptHallucinationCount", { count: hallucinationCount })}`);
+    filtered.forEach((item) => {
+      lines.push(`  - 「${item.title || ""}」：${item.filter_reason || ""}`);
+    });
+
+    // 6. HITL 人工审批状态
+    const ticket = rev.approval_ticket;
+    lines.push("", `## ${t("rptSecHitl")}`, "");
+    if (!ticket) {
+      lines.push(`- ${t("hitlNoNeedText")}`);
+    } else {
+      const st = String(ticket.status || "pending").toLowerCase();
+      const stLabel =
+        st === "approved"
+          ? t("hitlStatusApproved")
+          : st === "rejected"
+            ? t("hitlStatusRejected")
+            : t("hitlStatusPending");
+      lines.push(`- **${t("rptTicketId")}**: \`${ticket.ticket_id}\``);
+      lines.push(`- **${t("rptTicketStatus")}**: **${stLabel}**`);
+      lines.push(`- **${t("hitlTriggerReason")}** ${ticket.reason || "—"}`);
+      if (st !== "pending") {
+        lines.push(`- **${t("hitlDecidedBy")}** ${ticket.reviewer || "—"}`);
+        lines.push(`- **${t("hitlDecidedAt")}** ${ticket.decided_at || "—"}`);
+        if (ticket.decision_comment) {
+          lines.push(`- **${t("hitlDecidedComment")}** ${ticket.decision_comment}`);
+        }
+      }
+    }
+
+    // 7. 当前审计链校验状态与最新 SHA-256 哈希
+    const auditVerify = state.auditVerify || state.auditVerifyResult;
+    const orderedEvents = Array.isArray(state.auditEvents)
+      ? [...state.auditEvents].sort((a, b) => Number(b.seq) - Number(a.seq))
+      : [];
+    const latestSessionEv = orderedEvents.find((ev) => ev.session_id === rev.session_id);
+    const headHash =
+      (auditVerify && auditVerify.head_hash) ||
+      (orderedEvents[0] && orderedEvents[0].event_hash) ||
+      "GENESIS";
+
+    lines.push("", `## ${t("rptSecAudit")}`, "");
+    if (!auditVerify) {
+      lines.push(`- **${t("rptAuditStatus")}**: ${t("statusChecking")}`);
+    } else if (auditVerify.valid) {
+      lines.push(`- **${t("rptAuditStatus")}**: ${t("statusAuditValid")} (\`valid = true\`)`);
+      lines.push(`- **${t("rptAuditTotalEvents")}**: ${auditVerify.total_events ?? 0}`);
+    } else {
+      lines.push(
+        `- **${t("rptAuditStatus")}**: ${t("statusAuditBroken")} (\`valid = false\`, \`broken_seq = #${
+          auditVerify.broken_seq ?? "?"
+        }\`)`
+      );
+    }
+    lines.push(`- **${t("rptAuditHeadHash")}**: \`${headHash}\``);
+    if (latestSessionEv) {
+      lines.push(
+        `- **${t("rptAuditSessionLatest")}**: \`#${latestSessionEv.seq}\` (\`${
+          latestSessionEv.event_type
+        }\`) → \`${latestSessionEv.event_hash}\``
+      );
+    }
+
+    lines.push("");
+    return lines.join("\n");
+  }
+
+  /**
+   * 一键导出并下载 Markdown 合规审查报告（gba-guard-report-<session_id前8位>.md），下载后及时释放 Blob URL
+   */
+  function exportComplianceMarkdownReport() {
+    const rev = state.currentReview;
+    if (!rev) return;
+
+    const mdContent = buildComplianceMarkdownReport();
+    const shortSid = String(rev.session_id || "session").slice(0, 8);
+    const filename = `gba-guard-report-${shortSid}.md`;
+
+    const blob = new Blob([mdContent], { type: "text/markdown;charset=utf-8" });
+    const blobUrl = URL.createObjectURL(blob);
+    const downloadLink = el("a", {
+      attrs: {
+        href: blobUrl,
+        download: filename,
+      },
+    });
+    downloadLink.style.display = "none";
+    document.body.appendChild(downloadLink);
+    downloadLink.click();
+    document.body.removeChild(downloadLink);
+
+    window.setTimeout(() => {
+      URL.revokeObjectURL(blobUrl);
+    }, 1000);
+
+    showToast(t("exportMdSuccessToast", { filename }), "success");
+  }
+
+  /**
+   * 触发浏览器专版打印 / 另存为正式合规审查单 PDF（配合 @media print 隐藏右侧原文与交互控件）
+   */
+  function triggerPrintComplianceReport() {
+    if (!state.currentReview) return;
+    window.print();
+  }
+
+  // 2) 综合风险评分仪表与 Verifier 总结卡片（含一键导出 Markdown 报告与打印/保存 PDF 操作区）
   function renderRiskScoreCard(rev) {
     const card = document.getElementById("risk-gauge-card");
     clearNode(card);
@@ -1088,10 +1593,71 @@
     });
     fillEl.style.width = `${Math.max(2, Math.min(100, score))}%`;
 
+    const exportMdBtn = el("button", {
+      type: "button",
+      id: "btn-export-md",
+      className: "btn btn-secondary btn-sm",
+      text: t("btnExportMarkdown"),
+      onClick: exportComplianceMarkdownReport,
+    });
+
+    const printPdfBtn = el("button", {
+      type: "button",
+      id: "btn-print-pdf",
+      className: "btn btn-ghost btn-sm",
+      text: t("btnPrintPdf"),
+      onClick: triggerPrintComplianceReport,
+    });
+
     card.appendChild(
-      el("div", { className: "subcard-header" }, [
-        el("h3", { className: "subcard-title", text: t("scoreCardTitle") }),
-        severityBadgeNode(level),
+      el("div", { className: "subcard-header score-card-header" }, [
+        el("div", { className: "score-header-title-group" }, [
+          el("h3", { className: "subcard-title", text: t("scoreCardTitle") }),
+          severityBadgeNode(level),
+        ]),
+        el("div", { className: "report-export-actions no-print" }, [
+          exportMdBtn,
+          printPdfBtn,
+        ]),
+      ])
+    );
+
+    // 专版打印元数据摘要块（仅在 @media print 打印/保存 PDF 时显示，只含脱敏占位符统计，绝不含敏感明文）
+    const piiEntries = Object.entries(rev.pii_summary || {}).filter(([, c]) => Number(c) > 0);
+    const piiPlaceholderSummary =
+      piiEntries.length > 0
+        ? piiEntries.map(([k, c]) => `[${k}_*]×${c}`).join(", ")
+        : "0";
+    const auditVerify = state.auditVerify || state.auditVerifyResult;
+    const auditPrintSummary = auditVerify
+      ? auditVerify.valid
+        ? `${t("statusAuditValid")} (${shortHash(auditVerify.head_hash || "GENESIS")})`
+        : `${t("statusAuditBroken")} #${auditVerify.broken_seq}`
+      : t("statusChecking");
+
+    card.appendChild(
+      el("div", { className: "print-report-meta" }, [
+        el("div", { className: "print-meta-item" }, [
+          el("strong", { text: `${t("rptSessionId")}: ` }),
+          el("span", { text: rev.session_id || "—" }),
+        ]),
+        el("div", { className: "print-meta-item" }, [
+          el("strong", { text: `${t("rptReviewTime")}: ` }),
+          el("span", { text: resolveReviewTimestamp(rev) }),
+        ]),
+        el("div", { className: "print-meta-item" }, [
+          el("strong", { text: `${t("metricPiiLabel")}: ` }),
+          el("span", {
+            text: `${t("piiUnit", {
+              total: rev.total_redactions ?? 0,
+              unique: rev.unique_entities ?? 0,
+            })} (${piiPlaceholderSummary})`,
+          }),
+        ]),
+        el("div", { className: "print-meta-item" }, [
+          el("strong", { text: `${t("metricAuditLabel")}: ` }),
+          el("span", { text: auditPrintSummary }),
+        ]),
       ])
     );
 
@@ -1154,7 +1720,7 @@
     card.appendChild(el("div", { className: "analysis-meta-row" }, metaPills));
   }
 
-  // 3) MCP 确定性硬校验卡片
+  // 3) MCP 确定性硬校验卡片（附纯 Python 确定性工具精算说明，避免误导点击跳转）
   function renderMcpDeterministicCard(rev) {
     const card = document.getElementById("mcp-checks-card");
     clearNode(card);
@@ -1162,10 +1728,14 @@
     const detList = Array.isArray(rev.deterministic_results) ? rev.deterministic_results : [];
 
     card.appendChild(
-      el("div", { className: "subcard-header" }, [
+      el("div", { className: "subcard-header mcp-card-header" }, [
         el("h3", { className: "subcard-title", text: t("mcpCardTitle") }),
         el("span", { className: "badge-mono", text: `MCP (${detList.length})` }),
       ])
+    );
+
+    card.appendChild(
+      el("p", { className: "mcp-card-hint", text: t("mcpDeterministicHint") })
     );
 
     if (detList.length === 0) {
@@ -1277,7 +1847,7 @@
     card.appendChild(listContainer);
   }
 
-  // 4) 合规风险卡片列表（带法规出处、一键复制修改话术、点击高亮跳右侧原文）
+  // 4) 合规风险卡片列表（区分有原文区间的可点击定位条款 与 无原文区间的「全局缺失条款 · 全文未见」）
   function renderVerifiedFindingsCard(rev) {
     const card = document.getElementById("verified-findings-card");
     clearNode(card);
@@ -1291,7 +1861,7 @@
           className: "subcard-title",
           text: `${t("findingsCardTitle")} (${findings.length})`,
         }),
-        el("span", { className: "section-desc", text: t("findingsClickTip") }),
+        el("span", { className: "section-desc findings-click-tip", text: t("findingsClickTip") }),
       ])
     );
 
@@ -1310,8 +1880,8 @@
     findings.forEach((f, idx) => {
       const sev = String(f.severity || "medium").toLowerCase();
       const hlId = `vf-${idx}`;
-      const isSelected = state.activeHighlight && state.activeHighlight.id === hlId;
       const hasSpan = Number.isInteger(f.start) && Number.isInteger(f.end) && f.end > f.start;
+      const isSelected = hasSpan && state.activeHighlight && state.activeHighlight.id === hlId;
 
       const copyBtn = el("button", {
         type: "button",
@@ -1341,58 +1911,74 @@
           })
         );
       }
+      if (!hasSpan) {
+        badges.push(
+          el("span", {
+            className: "badge badge-global-missing",
+            text: t("globalMissingBadge"),
+          })
+        );
+      }
 
-      const locateText = hasSpan
-        ? t("locateClauseTag", { start: f.start, end: f.end })
-        : t("globalMissingTag");
+      const rightTagNode = hasSpan
+        ? el("span", {
+            className: "finding-locate-tag",
+            text: t("locateClauseTag", { start: f.start, end: f.end }),
+          })
+        : el("span", {
+            className: "finding-global-note",
+            text: t("globalMissingNoAnchor"),
+          });
 
-      const findingNode = el(
-        "article",
-        {
-          className: `finding-card sev-${sev}` + (isSelected ? " active" : ""),
-          attrs: { tabindex: "0", role: "button" },
-          onClick: () => {
-            if (!hasSpan && !f.quote) {
-              showToast(t("highlightNoAnchorToast"), "warning");
-              return;
-            }
-            activateClauseHighlight({
-              id: hlId,
-              sourceType: "verified_finding",
-              start: f.start,
-              end: f.end,
-              quote: f.quote || "",
-              style: sev === "high" ? "hl-high" : "hl-medium",
-            });
-          },
-        },
-        [
-          el("div", { className: "finding-top" }, [
-            el("div", { className: "finding-badges" }, badges),
-            el("span", { className: "finding-locate-tag", text: locateText }),
-          ]),
-          el("h4", { className: "finding-title", text: f.title || "" }),
-          f.description ? el("p", { className: "finding-desc", text: f.description }) : null,
-          el("div", { className: "finding-citation-box" }, [
-            el("strong", { text: t("citationLabel") }),
-            el("span", { text: f.citation || "" }),
-          ]),
-          el("div", { className: "finding-suggestion-box" }, [
-            el("div", { className: "finding-suggestion-header" }, [
-              el("span", { className: "finding-suggestion-label", text: t("suggestionLabel") }),
-              copyBtn,
-            ]),
-            el("div", { text: f.suggestion || "" }),
-          ]),
-        ]
-      );
+      const cardOptions = {
+        className:
+          `finding-card sev-${sev}` +
+          (!hasSpan ? " finding-card-global" : "") +
+          (isSelected ? " active" : ""),
+      };
 
-      findingNode.addEventListener("keydown", (ev) => {
-        if (ev.key === "Enter" || ev.key === " ") {
-          ev.preventDefault();
-          findingNode.click();
-        }
-      });
+      if (hasSpan) {
+        cardOptions.attrs = { tabindex: "0", role: "button" };
+        cardOptions.onClick = () => {
+          activateClauseHighlight({
+            id: hlId,
+            sourceType: "verified_finding",
+            start: f.start,
+            end: f.end,
+            quote: f.quote || "",
+            style: sev === "high" ? "hl-high" : "hl-medium",
+          });
+        };
+      }
+
+      const findingNode = el("article", cardOptions, [
+        el("div", { className: "finding-top" }, [
+          el("div", { className: "finding-badges" }, badges),
+          rightTagNode,
+        ]),
+        el("h4", { className: "finding-title", text: f.title || "" }),
+        f.description ? el("p", { className: "finding-desc", text: f.description }) : null,
+        el("div", { className: "finding-citation-box" }, [
+          el("strong", { text: t("citationLabel") }),
+          el("span", { text: f.citation || "" }),
+        ]),
+        el("div", { className: "finding-suggestion-box" }, [
+          el("div", { className: "finding-suggestion-header" }, [
+            el("span", { className: "finding-suggestion-label", text: t("suggestionLabel") }),
+            copyBtn,
+          ]),
+          el("div", { text: f.suggestion || "" }),
+        ]),
+      ]);
+
+      if (hasSpan) {
+        findingNode.addEventListener("keydown", (ev) => {
+          if (ev.key === "Enter" || ev.key === " ") {
+            ev.preventDefault();
+            findingNode.click();
+          }
+        });
+      }
 
       listEl.appendChild(findingNode);
     });
@@ -2058,6 +2644,7 @@
   async function refreshAuditPanel(showVerifyToast = false) {
     try {
       const verifyData = await apiRequest("/api/v1/audit/verify");
+      state.auditVerify = verifyData;
       state.auditVerifyResult = verifyData;
       updateTopbarMetrics();
       renderAuditVerifyBanner();
@@ -2069,6 +2656,10 @@
       const eventsData = await apiRequest(`/api/v1/audit/events?${params.toString()}`);
       state.auditEvents = Array.isArray(eventsData.events) ? eventsData.events : [];
       renderAuditTimeline();
+
+      if (state.currentReview) {
+        renderRiskScoreCard(state.currentReview);
+      }
 
       if (showVerifyToast) {
         showToast(verifyData.reason || t("statusAuditValid"), verifyData.valid ? "success" : "error");
@@ -2302,6 +2893,7 @@
 
   function init() {
     applyStaticTranslations();
+    updatePipelineStepperUI(0);
     bindEvents();
     updateTopbarMetrics();
     loadDemoCases();

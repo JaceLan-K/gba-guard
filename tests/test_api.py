@@ -706,7 +706,7 @@ def test_approvals_audit_and_restore_error_boundaries() -> None:
 
 
 def test_workbench_index_route_returns_200_and_contains_gba_guard() -> None:
-    """验证 GET / 返回 200 HTML 工作台页面，包含 GBA-Guard 标题、三语切换及静态资源引用。"""
+    """验证 GET / 返回 200 HTML 工作台页面，包含 GBA-Guard 标题、三语切换、5 步动态进度条及静态资源引用。"""
     resp = client.get("/")
     assert resp.status_code == 200
     assert "text/html" in resp.headers.get("content-type", "")
@@ -717,10 +717,16 @@ def test_workbench_index_route_returns_200_and_contains_gba_guard() -> None:
     assert "繁體" in html_text
     assert "简体" in html_text
     assert "EN" in html_text
+    # 验证 5 步 Agent 动态进度条与实时耗时计时器 DOM 节点齐全
+    assert 'id="review-loading-timer"' in html_text
+    assert 'id="review-pipeline-bar"' in html_text
+    assert 'id="review-pipeline-stepper"' in html_text
+    for step_idx in range(1, 6):
+        assert f'data-i18n="pipelineStep{step_idx}"' in html_text
 
 
 def test_static_app_js_route_returns_200_and_uses_xss_safe_dom_rendering() -> None:
-    """验证 GET /static/app.js 返回 200，完整对接核心 API 且严禁使用 innerHTML 拼接（防 XSS）。"""
+    """验证 GET /static/app.js 返回 200，完整对接核心 API 与升级体验且严禁使用 innerHTML / outerHTML / insertAdjacentHTML。"""
     resp = client.get("/static/app.js")
     assert resp.status_code == 200
     js_type = resp.headers.get("content-type", "").lower()
@@ -737,20 +743,69 @@ def test_static_app_js_route_returns_200_and_uses_xss_safe_dom_rendering() -> No
         "/pii",
         "scrollIntoView",
         "createTextNode",
+        "clearLoadingTimers",
+        "clearInterval",
+        "clearTimeout",
+        "updatePipelineStepperUI",
+        "buildComplianceMarkdownReport",
+        "gba-guard-report-",
+        "URL.revokeObjectURL",
+        "window.print",
+        "finding-card-global",
+        "globalMissingBadge",
+        "mcpDeterministicHint",
     ):
         assert expected_snippet in js_code
-    assert ".innerHTML" not in js_code
+    for forbidden_api in (".innerHTML", "innerHTML", "outerHTML", "insertAdjacentHTML"):
+        assert forbidden_api not in js_code
 
 
 def test_static_styles_css_route_returns_200() -> None:
-    """验证 GET /static/styles.css 返回 200 且包含左右分栏与原文高亮样式定义。"""
+    """验证 GET /static/styles.css 返回 200 且包含左右分栏、进度条、全局缺失卡与 @media print 专版打印样式。"""
     resp = client.get("/static/styles.css")
     assert resp.status_code == 200
     assert "text/css" in resp.headers.get("content-type", "").lower()
     css_text = resp.text
-    assert ".split-workbench" in css_text
-    assert "mark.clause-highlight" in css_text
-    assert ".pii-token" in css_text
+    for expected_selector in (
+        ".split-workbench",
+        "mark.clause-highlight",
+        ".pii-token",
+        ".pipeline-stepper",
+        ".loading-timer-badge",
+        ".finding-card-global",
+        ".mcp-card-hint",
+        "@media print",
+        ".print-report-meta",
+    ):
+        assert expected_selector in css_text
+
+
+def test_frontend_three_language_i18n_keys_fully_aligned() -> None:
+    """验证 app.js 中 zh_hk、zh_cn、en 三套语言词条键集合 100% 对齐，且覆盖 index.html 所有 data-i18n 属性。"""
+    import re
+
+    html_text = client.get("/").text
+    js_code = client.get("/static/app.js").text
+
+    # 提取 zh_hk / zh_cn / en 三个语言包块中的所有词条 key
+    zh_hk_match = re.search(r"zh_hk:\s*\{(.*?)\n\s*\},\s*zh_cn:", js_code, re.DOTALL)
+    zh_cn_match = re.search(r"zh_cn:\s*\{(.*?)\n\s*\},\s*en:", js_code, re.DOTALL)
+    en_match = re.search(r"\ben:\s*\{(.*?)\n\s*\},\s*\};", js_code, re.DOTALL)
+    assert zh_hk_match and zh_cn_match and en_match
+
+    key_pattern = re.compile(r"^\s*([A-Za-z0-9_]+)\s*:", re.MULTILINE)
+    keys_hk = set(key_pattern.findall(zh_hk_match.group(1)))
+    keys_cn = set(key_pattern.findall(zh_cn_match.group(1)))
+    keys_en = set(key_pattern.findall(en_match.group(1)))
+
+    assert keys_hk == keys_cn, f"zh_hk vs zh_cn 词条不一致: {keys_hk ^ keys_cn}"
+    assert keys_hk == keys_en, f"zh_hk vs en 词条不一致: {keys_hk ^ keys_en}"
+
+    # 验证 index.html 中所有 data-i18n 与 data-i18n-placeholder 均在三语包中存在
+    html_i18n_keys = set(re.findall(r'data-i18n(?:-placeholder)?="([^"]+)"', html_text))
+    missing_in_pack = html_i18n_keys - keys_hk
+    assert not missing_in_pack, f"HTML 中存在未翻译的 data-i18n key: {missing_in_pack}"
+
 
 
 def test_static_non_existent_asset_returns_404() -> None:
