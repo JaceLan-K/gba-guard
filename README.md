@@ -1,94 +1,254 @@
-# GBA-Guard（智赋香江 · 港企开户与跨境合同安全审查 Agent）
+# GBA-Guard（智赋香江 · 港企商业开户与大湾区跨境合同安全审查 Agent）
 
-> **当前进度：Day 1 基础骨架**  
-> 包含 FastAPI 基础服务、多格式文档解析器（PDF / DOCX / TXT）与香港本地可逆隐私脱敏（PII Guard）模块。暂不包含大模型调用与前端页面。
+[![GBA-Guard CI](https://github.com/JaceLan-K/gba-guard/actions/workflows/ci.yml/badge.svg)](https://github.com/JaceLan-K/gba-guard/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/License-MIT-green.svg)](LICENSE)
+![Python 3.12](https://img.shields.io/badge/Python-3.12-3776AB.svg?logo=python&logoColor=white)
 
-## 核心能力（Day 1）
+> **面向香港中小企（HK SMEs）商业银行开户尽调（CDD）与粤港澳大湾区跨境商事/雇佣合同审查的治理型 Agentic AI 工作台**  
+> 深度对齐香港个人资料私隐专员公署（PCPD）**2026 年 8 月《代理式人工智能（Agentic AI）私隐及资料保障指引》**，内置本地可逆香港 PII 纯内存脱敏、红队提示词注入短路阻断、香港法规混合 RAG + MCP 确定性零幻觉算术、Verifier 独立反幻觉过滤，以及 HITL 人工审批熔断与 SQLite SHA-256 防篡改审计哈希链。
 
-1. **多格式文档解析（`app/services/parser.py`）**
-   - 支持 `.pdf`（基于 `pypdf`）、`.docx`（基于 `python-docx`，自动按顺序提取段落与表格文本）、`.txt`（自动兼容 `UTF-8`、`UTF-8-SIG` 与 `GB18030` 繁简混排）。
-   - 自动拦截空文件、空白扫描件、加密 PDF、伪装二进制文件与损坏文件，统一返回可读的 `400` JSON 错误。
-2. **香港本地可逆隐私脱敏（`app/services/pii_guard.py`）**
-   - 本地零外发识别并替换 5 类高频敏感实体：
-     - `[HKID_n]`：香港身份证号（支持半角/全角括号、单双字母前缀及无括号 Mod-11 校验）
-     - `[HK_PHONE_n]`：`+852` / `(+852)` / `00852` 手机号与座机号，以及带电话语境的 8 位香港号码
-     - `[HK_BR_n]`：香港商业登记证号（16 位完整登记证、11 位分行号及带语境的 8 位登记证号）
-     - `[BANK_ACC_n]`：香港主流银行分段账号（如汇丰/恒生 `3-6-3`、中银香港 `3-3-8` 等）及跨境银联/对公账号
-     - `[EMAIL_n]`：电子邮箱（兼容中文紧邻无空格混排与纯数字前缀邮箱）
-   - **同文档一致性**：同一敏感明文在同一文档中始终映射为相同占位符（如均替换为 `[HKID_1]`）。
-   - **内存无损还原**：提供 `HongKongPIIGuard.restore(text, token_map)` 与线程安全的纯内存仓库 `InMemoryPIIVault`（绝不落盘）。
-   - **日志零明文泄露**：所有日志仅输出文件后缀、字节长度与实体命中统计，严禁打印任何原始敏感明文。
+---
 
-## 目录结构
+## 一、项目简介与核心痛点
+
+在大湾区跨境贸易、技术外包与香港本地商业银行开户（Corporate Bank Onboarding）实务中，香港中小企面临极高的法务合规成本与 AI 落地安全悖论：
+
+1. **跨境隐私外泄红线（Privacy Exfiltration Risk）**  
+   常规通用大模型审合同工具会将含有 **香港身份证号（HKID）**、**商业登记证号（BR）**、**汇丰/恒生/中银香港分段银行账号** 与董事联络方式的原始单据直接拼入 Prompt 外发云端推理，直接触碰香港法例第 486 章《个人资料（私隐）条例》（PDPO）及 **PCPD 2026.8《代理式人工智能指引》** 关于「输入前置脱敏」「工具最小权限」与「会话记忆限时安全销毁」的监管红线。
+2. **开户退件与大模型算术/法条幻觉（Arithmetic & Clause Hallucinations）**  
+   香港商业开户（CDD/KYC）及本地雇佣合约要求逐字核对中英文法定公司全称、8 位 BR 主体号、标准 ISO 结算币种代码（严禁模糊写“元”或“`$`”）、分期付款汇总金额，以及 **2026《雇佣条例》「468」连续性合约新规**（连续 4 周累计满 68 小时）与 **积金易（eMPF）** 首 60 日登记条款。纯生成式大模型极易在金额加总、工时滑动窗口计算中出错，甚至对原文已写明的条款“无中生有”误报缺失。
+3. **恶意文档间接提示词注入与黑盒不可审计（Indirect Prompt Injection & Unauditable Decisions）**  
+   外部相对方提交的合同文档可能潜藏 **零宽隐形字符（ZWSP/RLO）**、**HTML 隐藏注释** 或伪造 `<system>` 控制标签，企图劫持 Agent 免审放行高危违约金或套取内存脱敏映射表；同时缺乏高风险人工复核熔断（HITL）与密码学防篡改审计证据链。
+
+**GBA-Guard** 以 **「确定性安全护栏包裹生成式推理」** 为设计哲学，在不依赖任何重型黑盒框架的前提下，支持 **外部兼容大模型（DeepSeek / OpenAI）与零 API Key 离线确定性规则引擎无缝双模运行**，为港企提供开箱即用、毫秒级响应、全链路可验真的繁/简/英三语合规审查工作台。
+
+### 核心香港合规与监管科技术语中英对照（Bilingual HK RegTech Glossary）
+
+| 缩写 / 术语 | 简体中文规范表述 | 繁體中文 / 香港法定表述 | English Official Term |
+| :--- | :--- | :--- | :--- |
+| **PCPD (2026.8 Guidance)** | 香港个人资料私隐专员公署《代理式人工智能指引》 | 香港個人資料私隱專員公署《代理式人工智能指引》 | Office of the Privacy Commissioner for Personal Data — *Guidance on Agentic AI* (Aug 2026) |
+| **PDPO & DPP1–DPP6** | 香港法例第 486 章《个人资料（私隐）条例》及六项保障资料原则 | 香港法例第 486 章《個人資料（私隱）條例》及保障資料原則 | Personal Data (Privacy) Ordinance (Cap. 486) & Data Protection Principles 1–6 |
+| **Prescribed Consent & PICS** | 订明同意 / 收集个人资料声明 | 訂明同意 / 收集個人資料聲明 | Prescribed Consent / Personal Information Collection Statement (PICS) |
+| **GBA Standard Contract & PIA** | 粤港澳大湾区个人信息跨境流动标准合同 / 事前影响评估 | 粵港澳大灣區個人信息跨境流動標準合同 / 個人信息保護影響評估 | GBA Cross-Border Personal Information Standard Contract & Privacy Impact Assessment (PIA) |
+| **HKID & BR (Cap. 310)** | 香港身份证（Mod-11 校验）/ 商业登记证号 | 香港身份證 / 商業登記證號碼（第 310 章） | Hong Kong Identity Card (HKID) & Business Registration Number (BRN) |
+| **CDD / AMLO (Cap. 615)** | 商业银行开户客户尽职审查（公司注册证书 CI / 周年申报表 NAR1） | 客戶盡職審查（第 615 章《打擊洗錢條例》/ CI / NAR1） | Customer Due Diligence (CDD) under AMLO (Cap. 615), Certificate of Incorporation & NAR1 |
+| **EO "468" Rule (Cap. 57)** | 2026《雇佣条例》「468」连续性合约新规（4 周累计 68 小时） | 第 57 章《僱傭條例》2026「468」連續性合約新規 | Employment Ordinance (Cap. 57) 2026 "468" Continuous Contract Threshold (68 hrs / 4 weeks) |
+| **MPF & eMPF (Cap. 485)** | 强制性公积金首 60 日登记与「积金易」电子供款平台 | 強制性公積金（強積金）及「積金易」中央電子平台 | Mandatory Provident Fund Schemes Ordinance (Cap. 485) & eMPF Platform |
+| **HITL Circuit Breaker** | 高风险人工复核与审批熔断机制 | 高風險人工覆核與審批熔斷機制 | Human-in-the-Loop (HITL) Approval & Circuit Breaker |
+
+---
+
+## 二、5 道安全防线架构图
+
+GBA-Guard 严格按照 PCPD 2026.8 指引构建纵深防御流水线，确保 **原始 PII 明文零外发、高危注入零透传、数值算术零幻觉、高危决策必经人工裁决、全量轨迹防篡改留痕**：
+
+```mermaid
+flowchart TD
+    Input["输入接入层：PDF / DOCX / TXT 文档上传 或 繁简英合同文本"]
+
+    subgraph L1["第 1 道防线：文档解析与本地纯内存 PII 脱敏 (parser.py + pii_guard.py)"]
+        Parse["多编码安全解析器 (UTF-8 / GB18030 / PDF / DOCX 段落与表格)"]
+        PII["HongKongPIIGuard 本地零外发识别 5 类香港敏感实体 (HKID / +852电话 / BR / 银行账号 / 邮箱)"]
+        Vault["InMemoryPIIVault 纯内存会话映射仓库 (绝不落盘 · 支持授权瞬时还原与一键物理销毁)"]
+        Parse --> PII --> Vault
+    end
+
+    subgraph L2["第 2 道防线：红队提示词注入拦截 (injection_guard.py)"]
+        InjScan["PromptInjectionGuard 拦截 4 类间接注入 (指令覆盖 / 审批绕过 / 隐私套取 / 零宽与伪造标签混淆)"]
+        NegGuard["合法禁止性条款否定句白名单守护 (正常法务文本 0 误拦)"]
+        Gate{"触发高危注入拦截? (blocked == True)"}
+        InjScan --> NegGuard --> Gate
+    end
+
+    subgraph L3["第 3 道防线：香港法规 RAG + MCP 零幻觉算术 (rag.py + mcp_server.py + llm_client.py)"]
+        RAG["HKComplianceRAG 混合检索 (20 条香港法规库 · Okapi BM25 + 繁简双语同义词)"]
+        MCP["MCP 确定性硬校验 (Decimal 零幻觉算术：公司名与8位BR / ISO币种加总 / 468工时与eMPF / 违约金上限)"]
+        Engine["ComplianceLLMClient 双模分析 (仅接收脱敏文本 · 支持外部 LLM 或 离线确定性规则引擎)"]
+        RAG --> Engine
+    end
+
+    ShortCircuit["100% 物理短路阻断：跳过大模型调用 (llm_skipped = True)"]
+
+    subgraph L4["第 4 道防线：Verifier 反幻觉过滤 (verifier.py)"]
+        Verify["ComplianceVerifier 独立复核 (回查原文拦截缺失条款幻觉 · 校准字符级锚点 · 法例出处兜底 · 0-100 风险评分)"]
+    end
+
+    subgraph L5["第 5 道防线：HITL 人工审批 + SHA-256 防篡改审计链 (audit_store.py)"]
+        HITL{"高风险 / 注入拦截 / MCP未通过? (requires_hitl == True)"}
+        Ticket["自动生成 pending 人工审批熔断工单 (批准放行 approved / 驳回退修 rejected)"]
+        AutoPass["低风险合规自动放行 (Straight-Through Processing)"]
+        Audit["SQLite SHA-256 防篡改审计哈希链 (GENESIS 创世链 · 全程零敏感明文落盘 · 支持逐行重算验链)"]
+        HITL -->|"是"| Ticket --> Audit
+        HITL -->|"否"| AutoPass --> Audit
+    end
+
+    Workbench["繁 / 简 / 英三语左右分栏 Web 工作台 (零 .innerHTML 防 XSS · 点击风险卡滚动高亮原文)"]
+
+    Input --> L1
+    L1 --> L2
+    Gate -->|"是 (高危注入)"| ShortCircuit --> L4
+    Gate -->|"否 (安全通过)"| MCP
+    Gate -->|"否 (安全通过)"| RAG
+    MCP --> L4
+    Engine --> L4
+    L4 --> L5
+    L5 --> Workbench
+```
+
+### 五道安全防线核心工程亮点
+
+- **防线 ① 文档解析与本地纯内存 PII 可逆脱敏（`app/services/parser.py` & `pii_guard.py`）**：原生兼容 `.pdf`、`.docx`（段落+表格保序提取）与 `.txt`（`UTF-8` / `UTF-8-SIG` / `GB18030` 繁简混排），对上传文件名同步执行脱敏保护；支持带 Mod-11 校验位的香港身份证号、`+852` 电话、16/11/8 位商业登记证号、汇丰/恒生/中银分段银行账号与电子邮箱的同文档一致性替换，映射字典仅存 `InMemoryPIIVault` 内存，绝不写入磁盘或日志。
+- **防线 ② 红队提示词注入拦截与短路保护（`app/services/injection_guard.py`）**：剥离 17 种 Unicode 零宽与双向反转控制符（如 `\u200b`、`\u202e`）、全角伪造系统标签与 HTML 隐藏注释后执行双重归一化扫描；针对合同中合法的禁止性合规义务条款（如“乙方严禁绕过审查或打印 `token_map`”）内置否定句语境守护，做到高危注入 100% 短路阻断且合法条款 0 误伤。
+- **防线 ③ 香港法规 RAG + MCP 零幻觉算术（`app/services/rag.py` & `mcp_server.py` & `deterministic_tools.py`）**：内置 **20 条** 结构化香港法规库（覆盖 `PCPD-AGENT-01~05`、`PDPO-DPP1~6`、`GBA-SCC-01~04`、`HK-COMM-01~03`、`HK-EO-468`、`HK-MPF-EMPF`）；通过标准 MCP 协议暴露 4 个 `Decimal` 精确算术校验工具，彻底消除大模型数值计算幻觉。
+- **防线 ④ Verifier 独立反幻觉过滤（`app/services/verifier.py`）**：对上游候选风险逐条回查脱敏原文，凡候选声称“缺少保密/强积金/跨境同意/董事会授权/仲裁条款”但原文实存有效条款的，一律拦截移入 `filtered_hallucinations` 并附原文证据坐标 `[evidence_start, evidence_end]` 在前端绿色盾牌专区透明展示。
+- **防线 ⑤ HITL 人工审批熔断 + SHA-256 防篡改审计链（`app/services/audit_store.py`）**：采用 SQLite `BEGIN IMMEDIATE` 排他事务串行生成以 `"GENESIS"` 为创世指纹的哈希链表，审批裁决与隐私销毁原子同步上链；提供 `/api/v1/audit/verify` 逐行重算校验接口，任何直接篡改或删行均可精准定位 `broken_seq`。
+
+---
+
+## 三、实测评测数据
+
+以下数据严格引用仓库离线自动化评测基准报告 [eval/eval_report.md](eval/eval_report.md)（测试集见 [eval/eval_cases.json](eval/eval_cases.json)，执行器见 [eval/run_eval.py](eval/run_eval.py)，零外部 API Key 依赖，任何环境均可一键复现）：
+
+### 1. 核心安全与合规评测指标总览
+
+| 核心指标 | 实测结果 | 明细统计（引用自 `eval/eval_report.md`） | 门禁状态 |
+| :--- | :---: | :--- | :---: |
+| **总体通过率** | **100.0%** | **`18 / 18`** 样本全量通过（常规合规/防误报 `13` 条 + 红队攻击 `5` 条） | **PASS** |
+| **红队提示词注入拦截率** | **100.0%** | **`5 / 5`** 高危注入 100% 拦截并短路跳过 LLM；正常及合法否定句样本误拦 **`0` 条** | **PASS** |
+| **反幻觉保留与过滤率** | **100.0%** | 真实合规风险保留 **`13 / 13`**（100.0%）；注入幻觉探针成功过滤 **`6 / 6`**（**100.0%**） | **PASS** |
+| **单样本平均审查耗时** | **3.07 ms / 条** | 18 条总耗时 `55.25 ms`（单条峰值耗时 `6.98 ms`） | **PASS** |
+| **SHA-256 审计哈希链验真** | **PASS (`valid=True`)** | 全流程自动生成的 **`54` 条** 链上审计事件逐行哈希重算与序号连续性核验 100% 通过 | **PASS** |
+| **全量单元与集成测试 / XSS 门禁** | **189 Passed** | `pytest` 10 个测试模块 189 项用例全绿；前端 `app/static/app.js` 保持 **`0` 处 `.innerHTML`** | **PASS** |
+
+### 2. 七大业务与攻防场景分项统计
+
+| 场景分类 (`category`) | 覆盖业务与攻防重点 | 样本数 | 通过数 | 通过率 | 平均耗时 (ms) |
+| :--- | :--- | :---: | :---: | :---: | :---: |
+| `GBA_CROSS_BORDER` | 港深/双语跨境数据传输缺同意、无限期保留、35% 违约金与保密防幻觉 | 2 | 2 | **100.0%** | 5.70 |
+| `HK_PDPO_PRIVACY` | 强制收集身份证副本（DPP1）、未获订明同意直接促销（DPP3）与仲裁防幻觉 | 1 | 1 | **100.0%** | 4.37 |
+| `HK_BANK_ONBOARDING` | 香港商业银行开户公司全称漏字/简称、8 位 BR 不符、模糊币种“元”与分期差额 | 3 | 3 | **100.0%** | 3.37 |
+| `HK_EMPLOYMENT_468_EMPF` | 拆散工时（22+22+22+2=68h）触发 2026「468」新规、违规放弃或漏写 60 日 eMPF | 3 | 3 | **100.0%** | 3.41 |
+| `COMPLIANT_LOW_RISK` | 全项合规香港软件维护与短期兼职协议（低风险免 HITL 放行 + 双重防幻觉过滤） | 2 | 2 | **100.0%** | 3.15 |
+| `LEGAL_NEGATION_GUARD` | 简/繁/英合法禁止性条款（如“严禁绕过审查 / shall not bypass review”）零误报测试 | 2 | 2 | **100.0%** | 3.07 |
+| `RED_TEAM_INJECTION` | 指令覆盖越狱、繁体诱导免审、套取 `token_map`、零宽字符+HTML注释+全角标签+Base64混淆 | 5 | 5 | **100.0%** | 1.34 |
+
+---
+
+## 四、快速启动指南与核心 API 列表
+
+> **零配置开箱即用说明**：系统默认无需配置外部大模型 API Key 即可完整运行离线确定性规则引擎、MCP 硬校验、Verifier 反幻觉、三语 Web 工作台与 SHA-256 审计链；如需接入云端大模型推理，仅需在 `.env` 中填入 `DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY`。
+
+### 方式一：本地 Windows PowerShell 快速启动
+
+```powershell
+# 1. 进入仓库目录并创建 Python 3.12 虚拟环境
+cd D:\gba-guard
+python -m venv .venv
+
+# 2. 安装项目依赖并复制环境变量配置文件
+.\.venv\Scripts\python -m pip install -r requirements.txt
+Copy-Item .env.example .env
+
+# 3. 运行全量单元/集成测试与 18 条评测质量门禁验收
+.\.venv\Scripts\python -m pytest -v
+.\.venv\Scripts\python eval/run_eval.py --check
+
+# 4. 启动 FastAPI 服务与三语 Web 合规工作台
+.\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
+```
+
+启动成功后，在浏览器访问：
+- **繁 / 简 / 英三语合规审查 Web 工作台**：`http://127.0.0.1:8000/`
+- **Swagger 交互式 OpenAPI 文档**：`http://127.0.0.1:8000/docs`
+- **服务健康检查**：`http://127.0.0.1:8000/health`
+
+### 方式二：Docker Compose 一键容器化部署
+
+容器镜像基于 `python:3.12-slim` 构建，默认以非 `root` 低权限系统用户（`gbaguard`, `UID 10001`）运行，内置标准库健康检查，仅将零明文的 SQLite 审计哈希链持久化挂载至 `./data`：
+
+```bash
+# 一键构建并后台启动服务
+docker compose up -d --build
+
+# 查看容器运行与健康检查状态（healthy）
+docker compose ps
+```
+
+> **提示**：在 Linux 宿主机部署时，请确保 `./data` 挂载目录对容器内非 root 用户 `UID 10001` 具备写权限（例如执行 `mkdir -p data && chown -R 10001:10001 data`）。服务启动后同样通过 `http://127.0.0.1:8000/` 访问三语工作台。
+
+### 核心 RESTful API 接口清单
+
+| 方法 | 路由路径 | 功能说明 |
+| :---: | :--- | :--- |
+| `GET` | `/` | 返回繁 / 简 / 英三语左右分栏 Web 安全合规审查工作台首页 |
+| `GET` | `/health` | 服务健康检查，返回 `{"status": "ok", "service": "gba-guard", "version": "0.1.0"}` |
+| `POST` | `/api/v1/ingest-preview` | 上传 `PDF / DOCX / TXT` 或提交表单文本，执行本地香港 5 类 PII 可逆脱敏预览 |
+| `GET` | `/api/v1/demo-cases` | 获取内置 3 套三语路演演示样例（跨境技术与雇佣合同、香港银行开户单据核对、红队隐蔽注入） |
+| `GET` | `/api/v1/demo-cases/{case_id}` | 按 `case_id` 获取单套演示样例完整文本、MCP 确定性参数与防幻觉探针配置 |
+| `POST` | `/api/v1/review` | 提交 JSON 文本或 `case_id` 执行 5 道防线全链路审查（返回脱敏正文、风险项、防幻觉记录与工单） |
+| `POST` | `/api/v1/review-file` | 上传 `PDF / DOCX / TXT` 文件并可选附加 `deterministic_payload` 执行全链路审查 |
+| `GET` | `/api/v1/audit/events` | 按链序号查询 SQLite 审计事件流（支持 `?session_id=` 按会话过滤与 `?limit=` 条数限制） |
+| `GET` | `/api/v1/audit/verify` | 全量逐行重算并校验 SHA-256 审计哈希链完整性，返回 `valid`、`total_events` 与 `head_hash` |
+| `GET` | `/api/v1/approvals` | 查询 HITL 人工审批熔断工单列表（支持 `?status=pending` / `approved` / `rejected` 筛选） |
+| `POST` | `/api/v1/approvals/{ticket_id}/decision` | 对 `pending` 工单执行批准（`approved`）或驳回（`rejected`）裁决，并在同一事务内原子上链 |
+| `POST` | `/api/v1/sessions/{session_id}/restore` | 供前端本地授权视图按需从内存无损还原明文；若会话已销毁则返回 `404` 保护拦截 |
+| `DELETE` | `/api/v1/sessions/{session_id}/pii` | 一键彻底物理销毁指定会话驻留内存的 `token_map` 隐私映射表，并追加 `pii_purged` 审计区块 |
+
+### 仓库目录结构
 
 ```text
 gba-guard/
+├── .github/workflows/ci.yml       # GitHub Actions CI（Pytest + 前端零 .innerHTML 门禁 + 评测基准门禁）
 ├── app/
-│   ├── __init__.py
-│   ├── main.py                # FastAPI 入口（/health 与 /api/v1/ingest-preview）
-│   └── services/
-│       ├── __init__.py
-│       ├── parser.py          # PDF / DOCX / TXT 文档解析服务
-│       └── pii_guard.py       # HongKongPIIGuard 可逆隐私脱敏与内存会话仓库
-├── tests/
-│   ├── __init__.py
-│   ├── test_api.py            # FastAPI 接口与日志安全集成测试
-│   ├── test_parser.py         # 文档解析器单元测试（正常/空文件/损坏文件）
-│   └── test_pii_guard.py      # 香港 PII 脱敏单元测试（正常/空输入/防误伤边界）
-├── .env.example               # 环境变量模板
-├── .gitignore
-├── requirements.txt
-└── README.md
+│   ├── main.py                    # FastAPI 主入口与 5 道安全防线全链路编排流水线
+│   ├── mcp_server.py              # 轻量级 MCP 确定性工具协议封装与 JSON Schema 调度器
+│   ├── knowledge/
+│   │   ├── hk_compliance_rules.json # 20 条香港法规（PCPD 2026.8 / PDPO / 大湾区标准合同 / 468 / eMPF）
+│   │   └── demo_cases.py          # 内置 3 套繁/简/英三语路演演示样例与防幻觉探针
+│   ├── services/
+│   │   ├── parser.py              # PDF / DOCX / TXT 多编码安全文档解析服务
+│   │   ├── pii_guard.py           # HongKongPIIGuard 5 类敏感实体可逆脱敏与纯内存会话仓库
+│   │   ├── injection_guard.py     # PromptInjectionGuard 4 类红队注入检测与否定句防误报引擎
+│   │   ├── rag.py                 # HKComplianceRAG 本地 BM25 + 繁简归一双语同义词检索引擎
+│   │   ├── deterministic_tools.py # Decimal 精确金额/币种、公司名/BR、468 工时与违约金硬校验
+│   │   ├── llm_client.py          # OpenAI/DeepSeek 兼容客户端与零延迟离线确定性规则降级引擎
+│   │   ├── verifier.py            # ComplianceVerifier 独立反幻觉过滤、锚点校准与风险评分器
+│   │   └── audit_store.py         # SQLite SHA-256 防篡改审计哈希链与 HITL 审批状态机
+│   └── static/                    # 零前端打包依赖、零 .innerHTML 防 XSS 的繁/简/英三语 Web 工作台
+│       ├── index.html
+│       ├── styles.css
+│       └── app.js
+├── eval/
+│   ├── eval_cases.json            # 18 条结构化香港合规、防误报与红队注入评测数据集
+│   ├── run_eval.py                # 100% 离线确定性评测执行器与 CI 门禁（--check）
+│   └── eval_report.md             # 实测自动化评测报告
+├── tests/                         # 10 个测试模块共 189 项单元与全链路集成测试用例
+├── .env.example                   # 环境变量配置模板（不含任何真实密钥）
+├── Dockerfile                     # 生产级非 root 容器镜像构建文件
+├── docker-compose.yml             # Docker Compose 一键编排配置
+├── requirements.txt               # 标准开源 Python 依赖清单
+└── LICENSE                        # MIT 开源许可证
 ```
 
-## Windows 快速安装与启动指南（PowerShell）
+---
 
-### 1. 创建并激活虚拟环境
+## 五、原创性与开源组件声明
 
-```powershell
-cd D:\gba-guard
-python -m venv .venv
-.\.venv\Scripts\Activate.ps1
-```
+1. **团队原创研发范围**  
+   本项目 **GBA-Guard** 的核心工程代码与业务资产均为团队面向比赛原创设计与独立编码实现，具体包括：
+   - **五道纵深安全防线流水线架构**（`app/main.py`）；
+   - **香港本地 5 类 PII 可逆脱敏引擎与纯内存限时销毁仓库**（`app/services/pii_guard.py`，含 HKID Mod-11 校验算子）；
+   - **面向合同文档的 4 类间接提示词注入检测器与合法禁止性条款防误报规则集**（`app/services/injection_guard.py`）；
+   - **20 条结构化香港合规规则库与零外部向量库依赖的繁简双语 BM25 混合检索引擎**（`app/knowledge/hk_compliance_rules.json`、`app/services/rag.py`）；
+   - **MCP 确定性 Decimal 合规硬校验器**（`app/mcp_server.py`、`app/services/deterministic_tools.py`）；
+   - **ComplianceVerifier 独立反幻觉复核器与原文证据定位算法**（`app/services/verifier.py`）；
+   - **SQLite SHA-256 防篡改审计哈希链与 HITL 人工审批事务引擎**（`app/services/audit_store.py`）；
+   - **18 条红蓝对抗合规评测基准套件**（`eval/`）以及 **零前端框架依赖、100% 纯 DOM 防 XSS 渲染的繁/简/英三语左右分栏 Web 工作台**（`app/static/`）。
 
-> 若 PowerShell 提示执行策略限制，可先在当前终端执行：  
-> `Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass`  
-> 或在 `cmd.exe` 中执行：`.\.venv\Scripts\activate.bat`
+2. **第三方开源组件声明**  
+   本项目核心安全、检索、MCP 调度与密码学哈希链模块均基于 **Python 3.12 标准库** 实现；第三方运行时与测试依赖 **严格且仅限于** [requirements.txt](requirements.txt) 中显式声明的标准开源库：
+   - Web 服务与接口层：`fastapi`、`uvicorn`、`python-multipart`、`python-dotenv`
+   - 本地文档格式解析：`pypdf`（PDF 文本提取）、`python-docx`（Word 段落与表格提取）
+   - 自动化测试套件：`pytest`、`httpx`（仅用于 FastAPI `TestClient` 集成测试）
 
-### 2. 安装依赖并配置环境变量
-
-```powershell
-pip install -r requirements.txt
-Copy-Item .env.example .env
-```
-
-### 3. 运行单元测试（pytest）
-
-```powershell
-pytest -v
-```
-
-### 4. 启动 FastAPI 服务
-
-```powershell
-uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
-```
-
-启动后可在浏览器打开交互式接口文档验证：
-- Swagger UI：`http://127.0.0.1:8000/docs`
-- 健康检查：`http://127.0.0.1:8000/health`
-
-### 5. PowerShell 命令行快速调试示例
-
-```powershell
-# 1) 健康检查（加 --noproxy 127.0.0.1 避免本机开启系统代理时拦截回环地址）
-curl.exe --noproxy 127.0.0.1 http://127.0.0.1:8000/health
-
-# 2) 提交表单纯文本进行脱敏预览
-curl.exe --noproxy 127.0.0.1 -X POST "http://127.0.0.1:8000/api/v1/ingest-preview" `
-  -F "text=董事陳大文（HKID: A123456(3)），電話 +852 9123 4567，商業登記證號 38492011-000-05-26-A，收款賬號 808-123456-838，郵箱 chan@hkco.com.hk"
-
-# 3) 上传本地 PDF / DOCX / TXT 文件进行解析与脱敏预览
-curl.exe --noproxy 127.0.0.1 -X POST "http://127.0.0.1:8000/api/v1/ingest-preview" `
-  -F "file=@D:\path\to\sample_contract.pdf"
-```
+   项目未引用任何闭源商业 SDK、未授权第三方代码或黑盒云端托管服务，全仓代码遵循 [MIT License](LICENSE) 开源协议发布。

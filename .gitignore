@@ -10,9 +10,16 @@ venv/
 env/
 ENV/
 
-# 环境变量与本地密钥（严禁提交真实配置）
+# 环境变量与本地密钥（严禁提交真实配置，保留 .env.example 模板）
 .env
 .env.local
+!.env.example
+
+# 本地运行时 SQLite 审计数据库与 WAL 临时文件
+data/*.db
+data/*.db-wal
+data/*.db-shm
+data/*.db-journal
 
 # 测试与覆盖率缓存
 .pytest_cache/
