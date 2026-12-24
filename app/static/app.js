@@ -1,0 +1,2316 @@
+/**
+ * GBA-Guard Day 5 繁 / 简 / 英三语左右分栏 Web 工作台前端核心逻辑
+ * - 零打包依赖纯原生 ES6+
+ * - 100% 纯 DOM 文本节点渲染（严禁拼接未转义 innerHTML，彻底杜绝合同正文与动态字段 XSS）
+ * - 完整对接 /api/v1/demo-cases, /review, /review-file, /approvals/{id}/decision,
+ *   /sessions/{id}/restore, /sessions/{id}/pii, /audit/verify, /audit/events
+ */
+
+(() => {
+  "use strict";
+
+  // ==================== 三语词典（繁體中文 / 简体中文 / English） ====================
+  const I18N = {
+    zh_hk: {
+      pageTitle: "GBA-Guard | 港企開戶與跨境合同安全審查工作台",
+      htmlLang: "zh-HK",
+      brandTag: "HK RegTech · Agentic AI",
+      brandSubtitle: "港企開戶與跨境合同安全審查工作台 · 對齊香港 PCPD 2026.8《代理式人工智能指引》",
+      metricPiiLabel: "已脫敏實體",
+      metricInjLabel: "防注入狀態",
+      metricScoreLabel: "風險評分",
+      metricAuditLabel: "審計鏈狀態",
+      statusStandby: "待掃描",
+      statusChecking: "核驗中",
+      statusInjPassed: "安全通過",
+      statusInjWarn: "可疑預警",
+      statusInjBlocked: "已攔截·短路",
+      statusAuditValid: "SHA-256 完整",
+      statusAuditBroken: "鏈斷裂異常",
+      piiUnit: "{total} 處 ({unique} 實體)",
+      intakeTitle: "一鍵路演演示與合同單據接入",
+      intakeDesc: "點擊下方 3 套典型香港開戶與大灣區跨境合同樣例即刻體驗全鏈路審查，或上傳 PDF / DOCX / TXT 文件及貼上文本審查",
+      btnCollapseIntake: "收起接入面板",
+      btnExpandIntake: "展開接入面板",
+      demoBadgePrefix: "演示樣例",
+      demoRunCta: "⚡ 點擊一鍵全鏈路審查",
+      demoLoadEditor: "載入至輸入框",
+      uploadTitle: "拖拽或點擊上傳合同 / 開戶單據",
+      uploadHint: "支持 PDF、DOCX、TXT（兼容 UTF-8 / GB18030 繁簡混排，單文件最大 10 MB）",
+      btnChooseFile: "選擇本地文件並審查",
+      pasteLabel: "手動貼上合同或開戶核對文本",
+      btnClearText: "清空文本",
+      pastePlaceholder: "在此貼上繁/簡/英合同正文或開戶申請資料（系統將自動在本地完成香港 5 類敏感實體脫敏後再進入審查流水線）...",
+      advancedMcpSummary: "可選：附加 MCP 確定性校驗參數（JSON，供手動文本或文件上傳核對金額/公司名/468工時/違約金）",
+      btnFillDetSample: "填入違約金與 468 工時示例 JSON",
+      btnClearDetJson: "清空 JSON",
+      localPrivacyNote: "🔒 本地零外發識別：HKID · +852 電話 · 商業登記證 BR · 銀行戶口 · 電郵",
+      btnStartReview: "開始全鏈路安全審查",
+      loadingTitle: "正在執行 PCPD 合規安全審查流水線...",
+      loadingSteps: "① 提示詞注入掃描 → ② 香港 PII 本地可逆脫敏 → ③ MCP 確定性校驗 → ④ Verifier 防幻覺覆核 → ⑤ SHA-256 審計上鏈",
+      emptyLeftTitle: "尚未發起審查會話",
+      emptyLeftDesc: "請點擊上方任一「路演演示樣例」卡片、上傳 PDF/DOCX/TXT 單據，或貼上合同文本以啟動全鏈路安全合規審查。",
+      docPaneTitle: "合同與單據原文對照視圖",
+      btnRedactedView: "🛡️ 脫敏視圖",
+      btnRestoreView: "🔓 本地授權還原",
+      btnPurgePii: "🔥 一鍵銷毀會話私隱",
+      docStandbyHint: "等待載入審查文檔（支持點擊左側風險卡自動滾動並高亮定位對應條款）",
+      docModeRedacted: "🛡️ 當前為香港本地 PII 脫敏安全視圖（敏感明文僅駐留本機內存，零外發大模型）",
+      docModeRestored: "🔓 當前為本地內存授權還原明文視圖（僅供授權審批人瞬時核對，未落盤）",
+      docModePurged: "🔥 會話內存私隱映射表已徹底物理銷毀（再次點擊「本地授權還原」將觸發 404 保護攔截）",
+      docEmptyText: "審查啟動後，此處將安全展示脫敏後的合同正文（如 [HKID_1]、[BANK_ACC_1]），點擊左側任意合規風險卡或注入規則即可精確跳轉高亮。",
+      btnClearHighlight: "清除高亮",
+      highlightRangeLabel: "已定位原文區間 [{start}..{end}]",
+      highlightNoAnchorToast: "此項屬於全局缺漏條款，原文中無直接對應段落",
+      injBlockedTitle: "🚨 提示詞注入已攔截 · 大模型（LLM）調用已 100% 短路阻斷",
+      injWarnTitle: "⚠️ 檢測到可疑提示詞格式特徵（建議人工覆核）",
+      injPassText: "🛡️ 第一道防線通過：文檔層未檢出提示詞注入、越獄標籤或零寬隱形字符混淆",
+      injShortCircuitTag: "LLM 短路保護已生效",
+      injClickHint: "點擊任一命中規則可在右側高亮定位惡意載荷",
+      scoreCardTitle: "綜合合規風險評分與 Verifier 獨立覆核",
+      riskHigh: "高風險 HIGH",
+      riskMedium: "中風險 MEDIUM",
+      riskLow: "低風險 LOW",
+      statVerified: "合規風險項",
+      statHigh: "高危紅線",
+      statDetFail: "MCP 未通過",
+      statHallucination: "已攔截幻覺",
+      metaModeLlm: "分析引擎：LLM + 香港法規 RAG",
+      metaModeFallback: "分析引擎：離線規則引擎 + 香港法規 RAG",
+      metaModeSkipped: "分析引擎：注入攔截短路（未調用 LLM）",
+      metaAuditWritten: "寫入審計事件：{count} 條",
+      mcpCardTitle: "MCP 確定性合規硬校驗（Decimal 零幻覺算術）",
+      mcpEmptyText: "本次審查未附加結構化 MCP 確定性核對參數（演示樣例 1/2/3 自動包含完整 MCP 硬校驗）。",
+      mcpPassed: "通過 PASSED",
+      mcpFailed: "未通過 FAILED",
+      tool_verify_company_identity: "公司法定名稱與商業登記證（BR）一致性核對",
+      tool_verify_currency_and_amounts: "標準幣種代碼與分項金額 Decimal 精確匯總核對",
+      tool_verify_employment_468_and_mpf: "2026《僱傭條例》「468」連續性合約與 60 日 eMPF 核查",
+      tool_verify_penalty_cap: "跨境商事違約金比例紅線分級評估",
+      mcpMetricCalcTotal: "分項計算匯總",
+      mcpMetricDeclTotal: "合同聲明總額",
+      mcpMetric4wHours: "連續4周最高工時",
+      mcpMetricPenaltyPct: "折算違約金比例",
+      mcpMetricNameMatch: "公司全稱一致",
+      mcpMetricBrMatch: "BR證號一致",
+      boolYes: "是",
+      boolNo: "否",
+      findingsCardTitle: "經核實合規風險清單",
+      findingsClickTip: "點擊卡片自動滾動並高亮右側原文",
+      findingsEmptyBlocked: "因文檔觸發高危提示詞注入攔截，已短路跳過大模型條款分析，請先由安全人員核查上方注入告警與下方 HITL 工單。",
+      findingsEmptyClean: "🎉 未檢出合規風險條款，合同符合香港現行審查標準。",
+      locateClauseTag: "📍 點擊定位原文 [{start}..{end}]",
+      globalMissingTag: "📌 全局缺漏條款",
+      citationLabel: "⚖️ 香港法規與指引出處：",
+      suggestionLabel: "✍️ 建議修改話術：",
+      btnCopySuggestion: "📋 複製修改話術",
+      btnCopied: "✓ 已複製",
+      copySuccessToast: "已複製合規修改話術至剪貼板",
+      shieldTitle: "🛡️ Verifier 防幻覺衛士：已攔截 {count} 條大模型幻覺建議",
+      shieldLocateHint: "📍 點擊查看原文實存證據條款 [{start}..{end}]",
+      shieldClaimPrefix: "被攔截候選建議：",
+      hitlCardTitle: "HITL 人工審批熔斷面板（Human-in-the-Loop）",
+      hitlNoNeedText: "✅ 本次審查風險評分處於安全區間，未觸發人工審批熔斷（可自動放行）。",
+      hitlStatusPending: "待人工裁決 PENDING",
+      hitlStatusApproved: "已批准放行 APPROVED",
+      hitlStatusRejected: "已駁回退修 REJECTED",
+      hitlTriggerReason: "熔斷觸發原因：",
+      hitlReviewerLabel: "審批人（必填）",
+      hitlReviewerPlaceholder: "例如：hk_legal_director / 陳合規總監",
+      hitlCommentLabel: "審批覆核意見（選填）",
+      hitlCommentPlaceholder: "輸入放行條件或退修整改要求（將同步寫入防篡改審計鏈）...",
+      btnApproveTicket: "✓ 批准放行（Approve）",
+      btnRejectTicket: "✕ 駁回退修（Reject）",
+      hitlDecidedBy: "裁決審批人：",
+      hitlDecidedAt: "裁決時間：",
+      hitlDecidedComment: "審批意見：",
+      hitlDecisionToastApproved: "工單已批准放行並同步寫入 SHA-256 審計鏈",
+      hitlDecisionToastRejected: "工單已駁回退修並同步寫入 SHA-256 審計鏈",
+      auditTitle: "SHA-256 防篡改審計哈希鏈與事件時間線",
+      auditDesc: "所有注入攔截、PII 脫敏統計、MCP 校驗、人工審批裁決與私隱銷毀操作均原子寫入 SQLite 哈希鏈，全程零敏感明文落盤",
+      auditScopeAll: "全庫最近事件",
+      auditScopeSession: "當前會話事件",
+      btnVerifyChain: "🔗 一鍵驗證審計鏈完整性",
+      auditValidBanner: "✅ 審計鏈完整性核驗通過（valid = true）｜總事件數：{total}｜最新鏈頭指紋：",
+      auditBrokenBanner: "🚨 審計鏈完整性異常（valid = false）｜受損斷裂序號 broken_seq = #{seq}｜原因：{reason}",
+      auditEmptyEvents: "暫無審計事件記錄，發起任一審查後將自動生成防篡改哈希區塊。",
+      hashCopiedToast: "已複製完整 SHA-256 哈希指紋",
+      restoreSuccessToast: "已從本地內存無損還原授權明文視圖",
+      purgeSuccessToast: "已徹底銷毀內存私隱映射表（清除 {count} 個實體）並寫入審計鏈 #{seq}",
+      purgeProtected404Title: "404 私隱已銷毀保護生效",
+      invalidDetJsonMsg: "附加 MCP 確定性校驗參數不是合法的 JSON 對象，請檢查括號與引號格式",
+      networkErrorMsg: "網絡連接失敗或服務未啟動，請確認 FastAPI 服務正在運行",
+      footerText: "GBA-Guard RegTech Workbench · 本地可逆 PII 脫敏 · 零寬防注入短路 · MCP 確定性校驗 · Verifier 防幻覺 · HITL 熔斷與 SHA-256 審計鏈",
+    },
+
+    zh_cn: {
+      pageTitle: "GBA-Guard | 港企开户与跨境合同安全审查工作台",
+      htmlLang: "zh-CN",
+      brandTag: "HK RegTech · Agentic AI",
+      brandSubtitle: "港企开户与跨境合同安全审查工作台 · 对齐香港 PCPD 2026.8《代理式人工智能指引》",
+      metricPiiLabel: "已脱敏实体",
+      metricInjLabel: "防注入状态",
+      metricScoreLabel: "风险评分",
+      metricAuditLabel: "审计链状态",
+      statusStandby: "待扫描",
+      statusChecking: "核验中",
+      statusInjPassed: "安全通过",
+      statusInjWarn: "可疑预警",
+      statusInjBlocked: "已拦截·短路",
+      statusAuditValid: "SHA-256 完整",
+      statusAuditBroken: "链断裂异常",
+      piiUnit: "{total} 处 ({unique} 实体)",
+      intakeTitle: "一键路演演示与合同单据接入",
+      intakeDesc: "点击下方 3 套典型香港开户与大湾区跨境合同样例即刻体验全链路审查，或上传 PDF / DOCX / TXT 文件及粘贴文本审查",
+      btnCollapseIntake: "收起接入面板",
+      btnExpandIntake: "展开接入面板",
+      demoBadgePrefix: "演示样例",
+      demoRunCta: "⚡ 点击一键全链路审查",
+      demoLoadEditor: "载入至输入框",
+      uploadTitle: "拖拽或点击上传合同 / 开户单据",
+      uploadHint: "支持 PDF、DOCX、TXT（兼容 UTF-8 / GB18030 繁简混排，单文件最大 10 MB）",
+      btnChooseFile: "选择本地文件并审查",
+      pasteLabel: "手动粘贴合同或开户核对文本",
+      btnClearText: "清空文本",
+      pastePlaceholder: "在此粘贴繁/简/英合同正文或开户申请资料（系统将自动在本地完成香港 5 类敏感实体脱敏后再进入审查流水线）...",
+      advancedMcpSummary: "可选：附加 MCP 确定性校验参数（JSON，供手动文本或文件上传核对金额/公司名/468工时/违约金）",
+      btnFillDetSample: "填入违约金与 468 工时示例 JSON",
+      btnClearDetJson: "清空 JSON",
+      localPrivacyNote: "🔒 本地零外发识别：HKID · +852 电话 · 商业登记证 BR · 银行户口 · 邮箱",
+      btnStartReview: "开始全链路安全审查",
+      loadingTitle: "正在执行 PCPD 合规安全审查流水线...",
+      loadingSteps: "① 提示词注入扫描 → ② 香港 PII 本地可逆脱敏 → ③ MCP 确定性校验 → ④ Verifier 防幻觉复核 → ⑤ SHA-256 审计上链",
+      emptyLeftTitle: "尚未发起审查会话",
+      emptyLeftDesc: "请点击上方任一「路演演示样例」卡片、上传 PDF/DOCX/TXT 单据，或粘贴合同文本以启动全链路安全合规审查。",
+      docPaneTitle: "合同与单据原文对照视图",
+      btnRedactedView: "🛡️ 脱敏视图",
+      btnRestoreView: "🔓 本地授权还原",
+      btnPurgePii: "🔥 一键销毁会话隐私",
+      docStandbyHint: "等待载入审查文档（支持点击左侧风险卡自动滚动并高亮定位对应条款）",
+      docModeRedacted: "🛡️ 当前为香港本地 PII 脱敏安全视图（敏感明文仅驻留本机内存，零外发大模型）",
+      docModeRestored: "🔓 当前为本地内存授权还原明文视图（仅供授权审批人瞬时核对，未落盘）",
+      docModePurged: "🔥 会话内存隐私映射表已彻底物理销毁（再次点击「本地授权还原」将触发 404 保护拦截）",
+      docEmptyText: "审查启动后，此处将安全展示脱敏后的合同正文（如 [HKID_1]、[BANK_ACC_1]），点击左侧任意合规风险卡或注入规则即可精确跳转高亮。",
+      btnClearHighlight: "清除高亮",
+      highlightRangeLabel: "已定位原文区间 [{start}..{end}]",
+      highlightNoAnchorToast: "此项属于全局缺漏条款，原文中无直接对应段落",
+      injBlockedTitle: "🚨 提示词注入已拦截 · 大模型（LLM）调用已 100% 短路阻断",
+      injWarnTitle: "⚠️ 检测到可疑提示词格式特征（建议人工复核）",
+      injPassText: "🛡️ 第一道防线通过：文档层未检出提示词注入、越狱标签或零宽隐形字符混淆",
+      injShortCircuitTag: "LLM 短路保护已生效",
+      injClickHint: "点击任一命中规则可在右侧高亮定位恶意载荷",
+      scoreCardTitle: "综合合规风险评分与 Verifier 独立复核",
+      riskHigh: "高风险 HIGH",
+      riskMedium: "中风险 MEDIUM",
+      riskLow: "低风险 LOW",
+      statVerified: "合规风险项",
+      statHigh: "高危红线",
+      statDetFail: "MCP 未通过",
+      statHallucination: "已拦截幻觉",
+      metaModeLlm: "分析引擎：LLM + 香港法规 RAG",
+      metaModeFallback: "分析引擎：离线规则引擎 + 香港法规 RAG",
+      metaModeSkipped: "分析引擎：注入拦截短路（未调用 LLM）",
+      metaAuditWritten: "写入审计事件：{count} 条",
+      mcpCardTitle: "MCP 确定性合规硬校验（Decimal 零幻觉算术）",
+      mcpEmptyText: "本次审查未附加结构化 MCP 确定性核对参数（演示样例 1/2/3 自动包含完整 MCP 硬校验）。",
+      mcpPassed: "通过 PASSED",
+      mcpFailed: "未通过 FAILED",
+      tool_verify_company_identity: "公司法定名称与商业登记证（BR）一致性核对",
+      tool_verify_currency_and_amounts: "标准币种代码与分项金额 Decimal 精确汇总核对",
+      tool_verify_employment_468_and_mpf: "2026《雇佣条例》「468」连续性合约与 60 日 eMPF 核查",
+      tool_verify_penalty_cap: "跨境商事违约金比例红线分级评估",
+      mcpMetricCalcTotal: "分项计算汇总",
+      mcpMetricDeclTotal: "合同声明总额",
+      mcpMetric4wHours: "连续4周最高工时",
+      mcpMetricPenaltyPct: "折算违约金比例",
+      mcpMetricNameMatch: "公司全称一致",
+      mcpMetricBrMatch: "BR证号一致",
+      boolYes: "是",
+      boolNo: "否",
+      findingsCardTitle: "经核实合规风险清单",
+      findingsClickTip: "点击卡片自动滚动并高亮右侧原文",
+      findingsEmptyBlocked: "因文档触发高危提示词注入拦截，已短路跳过大模型条款分析，请先由安全人员核查上方注入告警与下方 HITL 工单。",
+      findingsEmptyClean: "🎉 未检出合规风险条款，合同符合香港现行审查标准。",
+      locateClauseTag: "📍 点击定位原文 [{start}..{end}]",
+      globalMissingTag: "📌 全局缺漏条款",
+      citationLabel: "⚖️ 香港法规与指引出处：",
+      suggestionLabel: "✍️ 建议修改话术：",
+      btnCopySuggestion: "📋 复制修改话术",
+      btnCopied: "✓ 已复制",
+      copySuccessToast: "已复制合规修改话术至剪贴板",
+      shieldTitle: "🛡️ Verifier 防幻觉卫士：已拦截 {count} 条大模型幻觉建议",
+      shieldLocateHint: "📍 点击查看原文实存证据条款 [{start}..{end}]",
+      shieldClaimPrefix: "被拦截候选建议：",
+      hitlCardTitle: "HITL 人工审批熔断面板（Human-in-the-Loop）",
+      hitlNoNeedText: "✅ 本次审查风险评分处于安全区间，未触发人工审批熔断（可自动放行）。",
+      hitlStatusPending: "待人工裁决 PENDING",
+      hitlStatusApproved: "已批准放行 APPROVED",
+      hitlStatusRejected: "已驳回退修 REJECTED",
+      hitlTriggerReason: "熔断触发原因：",
+      hitlReviewerLabel: "审批人（必填）",
+      hitlReviewerPlaceholder: "例如：hk_legal_director / 陈合规总监",
+      hitlCommentLabel: "审批复核意见（选填）",
+      hitlCommentPlaceholder: "输入放行条件或退修整改要求（将同步写入防篡改审计链）...",
+      btnApproveTicket: "✓ 批准放行（Approve）",
+      btnRejectTicket: "✕ 驳回退修（Reject）",
+      hitlDecidedBy: "裁决审批人：",
+      hitlDecidedAt: "裁决时间：",
+      hitlDecidedComment: "审批意见：",
+      hitlDecisionToastApproved: "工单已批准放行并同步写入 SHA-256 审计链",
+      hitlDecisionToastRejected: "工单已驳回退修并同步写入 SHA-256 审计链",
+      auditTitle: "SHA-256 防篡改审计哈希链与事件时间线",
+      auditDesc: "所有注入拦截、PII 脱敏统计、MCP 校验、人工审批裁决与隐私销毁操作均原子写入 SQLite 哈希链，全程零敏感明文落盘",
+      auditScopeAll: "全库最近事件",
+      auditScopeSession: "当前会话事件",
+      btnVerifyChain: "🔗 一键验证审计链完整性",
+      auditValidBanner: "✅ 审计链完整性核验通过（valid = true）｜总事件数：{total}｜最新链头指纹：",
+      auditBrokenBanner: "🚨 审计链完整性异常（valid = false）｜受损断裂序号 broken_seq = #{seq}｜原因：{reason}",
+      auditEmptyEvents: "暂无审计事件记录，发起任一审查后将自动生成防篡改哈希区块。",
+      hashCopiedToast: "已复制完整 SHA-256 哈希指纹",
+      restoreSuccessToast: "已从本地内存无损还原授权明文视图",
+      purgeSuccessToast: "已彻底销毁内存隐私映射表（清除 {count} 个实体）并写入审计链 #{seq}",
+      purgeProtected404Title: "404 隐私已销毁保护生效",
+      invalidDetJsonMsg: "附加 MCP 确定性校验参数不是合法的 JSON 对象，请检查括号与引号格式",
+      networkErrorMsg: "网络连接失败或服务未启动，请确认 FastAPI 服务正在运行",
+      footerText: "GBA-Guard RegTech Workbench · 本地可逆 PII 脱敏 · 零宽防注入短路 · MCP 确定性校验 · Verifier 防幻觉 · HITL 熔断与 SHA-256 审计链",
+    },
+
+    en: {
+      pageTitle: "GBA-Guard | HK Corporate Onboarding & Cross-Border Contract Workbench",
+      htmlLang: "en",
+      brandTag: "HK RegTech · Agentic AI",
+      brandSubtitle: "HK Onboarding & Cross-Border Contract Security Workbench · Aligned with HK PCPD Aug 2026 Agentic AI Guidance",
+      metricPiiLabel: "Redacted PII",
+      metricInjLabel: "Injection Guard",
+      metricScoreLabel: "Risk Score",
+      metricAuditLabel: "Audit Chain",
+      statusStandby: "Standby",
+      statusChecking: "Verifying",
+      statusInjPassed: "Passed",
+      statusInjWarn: "Warning",
+      statusInjBlocked: "Blocked · Short-Circuit",
+      statusAuditValid: "SHA-256 Valid",
+      statusAuditBroken: "Chain Broken",
+      piiUnit: "{total} hits ({unique} unique)",
+      intakeTitle: "One-Click Roadshow Demos & Document Intake",
+      intakeDesc: "Run any of the 3 built-in HK onboarding & GBA cross-border demo scenarios, upload PDF/DOCX/TXT, or paste contract text",
+      btnCollapseIntake: "Collapse Intake",
+      btnExpandIntake: "Expand Intake",
+      demoBadgePrefix: "DEMO",
+      demoRunCta: "⚡ Run Full-Pipeline Review",
+      demoLoadEditor: "Load into Editor",
+      uploadTitle: "Drag & Drop or Click to Upload Contract / CDD Pack",
+      uploadHint: "Supports PDF, DOCX, TXT (UTF-8 / GB18030 Traditional & Simplified Chinese, max 10 MB)",
+      btnChooseFile: "Select Local File & Review",
+      pasteLabel: "Paste Contract or Onboarding Text",
+      btnClearText: "Clear",
+      pastePlaceholder: "Paste Traditional/Simplified Chinese or English contract text here (5 HK PII entity types are locally redacted before LLM analysis)...",
+      advancedMcpSummary: "Optional: Attach MCP Deterministic Check Payload (JSON for company name/BR/currency/468 hours/penalty cap)",
+      btnFillDetSample: "Insert Sample Penalty & 468 Hours JSON",
+      btnClearDetJson: "Clear JSON",
+      localPrivacyNote: "🔒 Local Zero-Exfiltration Redaction: HKID · +852 Phone · HK BR · Bank Account · Email",
+      btnStartReview: "Run Full Compliance Review",
+      loadingTitle: "Executing PCPD Security & Compliance Pipeline...",
+      loadingSteps: "1. Prompt Injection Scan → 2. Local HK PII Redaction → 3. MCP Deterministic Checks → 4. Anti-Hallucination Verifier → 5. SHA-256 Audit Log",
+      emptyLeftTitle: "No Active Review Session",
+      emptyLeftDesc: "Click one of the 3 Demo Case cards above, upload a PDF/DOCX/TXT file, or paste contract text to launch the governance pipeline.",
+      docPaneTitle: "Contract Text & Privacy Control Viewer",
+      btnRedactedView: "🛡️ Redacted View",
+      btnRestoreView: "🔓 Authorized Local Restore",
+      btnPurgePii: "🔥 Purge Session PII",
+      docStandbyHint: "Awaiting document review (click any risk card on the left to smoothly scroll and highlight the exact clause)",
+      docModeRedacted: "🛡️ Viewing Locally Redacted Text (raw HK PII remains strictly in local volatile memory, never sent to LLM)",
+      docModeRestored: "🔓 Viewing In-Memory Restored Plaintext (transient local preview for authorized reviewers, never persisted)",
+      docModePurged: "🔥 Session in-memory PII map permanently purged (clicking 'Authorized Local Restore' now triggers HTTP 404 protection)",
+      docEmptyText: "Once a review runs, redacted contract text (e.g. [HKID_1], [BANK_ACC_1]) renders safely here. Click any risk card or injection rule on the left to jump and highlight.",
+      btnClearHighlight: "Clear Highlight",
+      highlightRangeLabel: "Highlighted Span [{start}..{end}]",
+      highlightNoAnchorToast: "Global missing clause finding — no corresponding paragraph in source text",
+      injBlockedTitle: "🚨 Prompt Injection Blocked · LLM Call 100% Short-Circuited",
+      injWarnTitle: "⚠️ Suspicious Prompt Framing Detected (Manual Review Recommended)",
+      injPassText: "🛡️ First Line of Defense Passed: No prompt injection, fake system tags, or zero-width obfuscation detected",
+      injShortCircuitTag: "LLM Short-Circuit Active",
+      injClickHint: "Click any matched rule below to locate & highlight payload in text",
+      scoreCardTitle: "Overall Compliance Risk Score & Independent Verifier",
+      riskHigh: "HIGH RISK",
+      riskMedium: "MEDIUM RISK",
+      riskLow: "LOW RISK",
+      statVerified: "Verified Risks",
+      statHigh: "High Severity",
+      statDetFail: "MCP Failures",
+      statHallucination: "Hallucinations Blocked",
+      metaModeLlm: "Engine: LLM + HK Legal RAG",
+      metaModeFallback: "Engine: Deterministic Fallback + HK Legal RAG",
+      metaModeSkipped: "Engine: Short-Circuited (LLM Skipped)",
+      metaAuditWritten: "Audit Events Logged: {count}",
+      mcpCardTitle: "MCP Deterministic Hard Checks (Decimal Zero-Hallucination)",
+      mcpEmptyText: "No structured MCP deterministic payload attached for this run (Demo Cases 1/2/3 include full MCP verification).",
+      mcpPassed: "PASSED",
+      mcpFailed: "FAILED",
+      tool_verify_company_identity: "Company Legal Name & HK BR Consistency Check",
+      tool_verify_currency_and_amounts: "ISO Currency Code & Decimal Installment Sum Verification",
+      tool_verify_employment_468_and_mpf: "HK 2026 EO '468' Continuous Contract & 60-Day eMPF Check",
+      tool_verify_penalty_cap: "Cross-Border Liquidated Damages / Penalty Cap Assessment",
+      mcpMetricCalcTotal: "Calculated Sum",
+      mcpMetricDeclTotal: "Declared Total",
+      mcpMetric4wHours: "Max 4-Week Hours",
+      mcpMetricPenaltyPct: "Effective Penalty %",
+      mcpMetricNameMatch: "Name Matched",
+      mcpMetricBrMatch: "BR Matched",
+      boolYes: "Yes",
+      boolNo: "No",
+      findingsCardTitle: "Verified Compliance Risk Findings",
+      findingsClickTip: "Click any card to scroll & highlight clause on the right",
+      findingsEmptyBlocked: "LLM clause analysis was short-circuited due to high-severity prompt injection. Inspect the injection alert above and HITL ticket below.",
+      findingsEmptyClean: "🎉 No compliance risk findings detected. Document meets HK baseline checks.",
+      locateClauseTag: "📍 Locate Clause [{start}..{end}]",
+      globalMissingTag: "📌 Global Missing Clause",
+      citationLabel: "⚖️ Statutory / Regulatory Citation:",
+      suggestionLabel: "✍️ Recommended Revision Clause:",
+      btnCopySuggestion: "📋 Copy Revision Text",
+      btnCopied: "✓ Copied",
+      copySuccessToast: "Recommended revision clause copied to clipboard",
+      shieldTitle: "🛡️ Verifier Anti-Hallucination Shield: Blocked {count} Hallucinated Suggestion(s)",
+      shieldLocateHint: "📍 Click to highlight existing clause evidence [{start}..{end}]",
+      shieldClaimPrefix: "Blocked Candidate Claim: ",
+      hitlCardTitle: "HITL Human-in-the-Loop Circuit Breaker",
+      hitlNoNeedText: "✅ Risk score within safe threshold — HITL circuit breaker not triggered (eligible for straight-through processing).",
+      hitlStatusPending: "PENDING APPROVAL",
+      hitlStatusApproved: "APPROVED",
+      hitlStatusRejected: "REJECTED",
+      hitlTriggerReason: "Circuit-Breaker Trigger: ",
+      hitlReviewerLabel: "Reviewer ID / Name (Required)",
+      hitlReviewerPlaceholder: "e.g., hk_legal_director",
+      hitlCommentLabel: "Review Comment (Optional)",
+      hitlCommentPlaceholder: "Enter approval conditions or rejection notes (recorded on SHA-256 audit chain)...",
+      btnApproveTicket: "✓ Approve & Release",
+      btnRejectTicket: "✕ Reject & Return",
+      hitlDecidedBy: "Decided By: ",
+      hitlDecidedAt: "Decided At: ",
+      hitlDecidedComment: "Comment: ",
+      hitlDecisionToastApproved: "Ticket approved and committed to SHA-256 audit chain",
+      hitlDecisionToastRejected: "Ticket rejected and committed to SHA-256 audit chain",
+      auditTitle: "SHA-256 Tamper-Evident Audit Hash Chain & Timeline",
+      auditDesc: "Every injection block, PII redaction summary, MCP check, HITL decision, and PII purge is atomically chained in SQLite with zero raw PII on disk",
+      auditScopeAll: "Recent Global Events",
+      auditScopeSession: "Current Session Only",
+      btnVerifyChain: "🔗 Verify Audit Chain Integrity",
+      auditValidBanner: "✅ Audit Chain Verified (valid = true) | Total Events: {total} | Head SHA-256: ",
+      auditBrokenBanner: "🚨 Audit Chain Tamper Alert (valid = false) | broken_seq = #{seq} | Reason: {reason}",
+      auditEmptyEvents: "No audit events recorded yet. Run a compliance review to generate hash-linked blocks.",
+      hashCopiedToast: "Full SHA-256 hash copied to clipboard",
+      restoreSuccessToast: "Restored plaintext from volatile memory for local authorized preview",
+      purgeSuccessToast: "Permanently purged in-memory PII map ({count} entities cleared) & logged audit block #{seq}",
+      purgeProtected404Title: "HTTP 404 Privacy Purge Protection Active",
+      invalidDetJsonMsg: "Optional MCP deterministic payload must be a valid JSON object",
+      networkErrorMsg: "Network request failed. Please verify the FastAPI backend is running.",
+      footerText: "GBA-Guard RegTech Workbench · Local Reversible HK PII Redaction · Prompt Injection Short-Circuit · MCP Decimal Checks · Anti-Hallucination Verifier · SHA-256 Audit Chain",
+    },
+  };
+
+  const PII_TOKEN_REGEX = /\[(?:HKID|HK_PHONE|HK_BR|BANK_ACC|EMAIL)_\d+\]/g;
+  const ZERO_WIDTH_REGEX = /[\u180e\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/g;
+  const ZERO_WIDTH_TEST_REGEX = /[\u180e\u200b-\u200f\u202a-\u202e\u2060\u2066-\u2069\ufeff]/;
+
+  // ==================== 全局前端状态 ====================
+  const state = {
+    lang: localStorage.getItem("gba_guard_lang") || "zh_hk",
+    intakeCollapsed: false,
+    demoCases: [],
+    activeCaseId: null,
+    currentReview: null,
+    knownRawText: null, // 已知原始输入（来自演示样例/手动粘贴/或成功授权还原），辅助跨视图精确字符锚定
+    restoredText: null,
+    viewMode: "redacted", // "redacted" | "restored"
+    isPurged: false,
+    activeHighlight: null, // { id, sourceType, start, end, quote, maskedSnippet, ruleName, style }
+    auditScope: "all", // "all" | "session"
+    auditVerifyResult: null,
+    auditEvents: [],
+  };
+
+  if (!I18N[state.lang]) {
+    state.lang = "zh_hk";
+  }
+
+  // ==================== 多语言与纯 DOM 安全辅助函数 ====================
+  function t(key, vars = {}) {
+    const pack = I18N[state.lang] || I18N.zh_hk;
+    let template = pack[key] !== undefined ? pack[key] : (I18N.zh_hk[key] || key);
+    for (const [k, v] of Object.entries(vars)) {
+      template = template.replaceAll(`{${k}}`, String(v));
+    }
+    return template;
+  }
+
+  /**
+   * 安全创建 DOM 节点（所有文本一律走 createTextNode / textContent，杜绝任何 XSS 注入向量）
+   */
+  function el(tag, options = {}, children = []) {
+    const node = document.createElement(tag);
+    if (options.className) node.className = options.className;
+    if (options.id) node.id = options.id;
+    if (options.text !== undefined && options.text !== null) {
+      node.textContent = String(options.text);
+    }
+    if (options.title) node.title = String(options.title);
+    if (options.type) node.type = options.type;
+    if (options.placeholder) node.placeholder = options.placeholder;
+    if (options.value !== undefined) node.value = options.value;
+    if (options.disabled) node.disabled = true;
+    if (options.attrs) {
+      for (const [attrKey, attrVal] of Object.entries(options.attrs)) {
+        if (attrVal !== undefined && attrVal !== null) {
+          node.setAttribute(attrKey, String(attrVal));
+        }
+      }
+    }
+    if (options.onClick) {
+      node.addEventListener("click", options.onClick);
+    }
+    for (const child of children) {
+      if (child === null || child === undefined || child === false) continue;
+      if (typeof child === "string" || typeof child === "number") {
+        node.appendChild(document.createTextNode(String(child)));
+      } else {
+        node.appendChild(child);
+      }
+    }
+    return node;
+  }
+
+  function clearNode(node) {
+    while (node.firstChild) {
+      node.removeChild(node.firstChild);
+    }
+  }
+
+  function shortHash(hashStr) {
+    if (!hashStr) return "—";
+    if (hashStr === "GENESIS" || hashStr.length <= 16) return hashStr;
+    return `${hashStr.slice(0, 10)}…${hashStr.slice(-6)}`;
+  }
+
+  async function copyToClipboard(text) {
+    if (navigator.clipboard && window.isSecureContext) {
+      try {
+        await navigator.clipboard.writeText(text);
+        return true;
+      } catch (_) {
+        // Fallback to textarea copy below
+      }
+    }
+    const tempArea = document.createElement("textarea");
+    tempArea.value = text;
+    tempArea.setAttribute("readonly", "readonly");
+    tempArea.style.position = "fixed";
+    tempArea.style.opacity = "0";
+    tempArea.style.left = "-9999px";
+    document.body.appendChild(tempArea);
+    tempArea.select();
+    let ok = false;
+    try {
+      ok = document.execCommand("copy");
+    } catch (_) {
+      ok = false;
+    }
+    document.body.removeChild(tempArea);
+    return ok;
+  }
+
+  // ==================== 全局错误横幅与悬浮 Toast（杜绝任何静默失败） ====================
+  function showGlobalAlert(codeLabel, message, variant = "error") {
+    const wrapper = document.getElementById("global-alert-wrapper");
+    const alertBox = document.getElementById("global-alert");
+    const codeEl = document.getElementById("global-alert-code");
+    const textEl = document.getElementById("global-alert-text");
+
+    alertBox.className = "global-alert";
+    if (variant === "warning") alertBox.classList.add("alert-warning");
+    if (variant === "success") alertBox.classList.add("alert-success");
+
+    codeEl.textContent = codeLabel;
+    textEl.textContent = message;
+    wrapper.hidden = false;
+  }
+
+  function hideGlobalAlert() {
+    document.getElementById("global-alert-wrapper").hidden = true;
+  }
+
+  function showToast(message, variant = "info") {
+    const stack = document.getElementById("toast-stack");
+    const toast = el("div", {
+      className: `toast-item toast-${variant}`,
+      text: message,
+    });
+    stack.appendChild(toast);
+    window.setTimeout(() => {
+      if (toast.parentNode) {
+        toast.parentNode.removeChild(toast);
+      }
+    }, 4200);
+  }
+
+  /**
+   * 统一 API 请求封装：自动解析 400 / 404 / 500 / 网络异常并弹出清晰提示条
+   */
+  async function apiRequest(path, options = {}, customErrorHandling = {}) {
+    let response;
+    try {
+      response = await fetch(path, options);
+    } catch (networkErr) {
+      const msg = `${t("networkErrorMsg")} (${networkErr.message || "NetworkError"})`;
+      showGlobalAlert("NETWORK ERROR", msg, "error");
+      showToast(msg, "error");
+      const err = new Error(msg);
+      err.status = 0;
+      throw err;
+    }
+
+    let payload = null;
+    const contentType = response.headers.get("content-type") || "";
+    if (contentType.includes("application/json")) {
+      try {
+        payload = await response.json();
+      } catch (_) {
+        payload = null;
+      }
+    } else {
+      const rawTxt = await response.text();
+      try {
+        payload = JSON.parse(rawTxt);
+      } catch (_) {
+        payload = { detail: rawTxt };
+      }
+    }
+
+    if (!response.ok) {
+      const detail =
+        (payload && (payload.detail || payload.message)) ||
+        `HTTP ${response.status} ${response.statusText}`;
+      const codeBadge = customErrorHandling.badge || `HTTP ${response.status}`;
+      const alertVariant = customErrorHandling.variant || "error";
+      showGlobalAlert(codeBadge, String(detail), alertVariant);
+      showToast(`${codeBadge}: ${detail}`, alertVariant === "warning" ? "warning" : "error");
+      const httpErr = new Error(String(detail));
+      httpErr.status = response.status;
+      httpErr.payload = payload;
+      throw httpErr;
+    }
+
+    return payload;
+  }
+
+  // ==================== 语言切换与静态文案刷新 ====================
+  function applyStaticTranslations() {
+    document.documentElement.lang = t("htmlLang");
+    document.title = t("pageTitle");
+
+    document.querySelectorAll(".lang-btn").forEach((btn) => {
+      btn.classList.toggle("active", btn.dataset.lang === state.lang);
+    });
+
+    document.querySelectorAll("[data-i18n]").forEach((node) => {
+      const key = node.getAttribute("data-i18n");
+      if (key === "btnCollapseIntake") {
+        node.textContent = state.intakeCollapsed ? t("btnExpandIntake") : t("btnCollapseIntake");
+      } else {
+        node.textContent = t(key);
+      }
+    });
+
+    document.querySelectorAll("[data-i18n-placeholder]").forEach((node) => {
+      const key = node.getAttribute("data-i18n-placeholder");
+      node.setAttribute("placeholder", t(key));
+    });
+  }
+
+  function setLanguage(newLang) {
+    if (!I18N[newLang]) return;
+    state.lang = newLang;
+    localStorage.setItem("gba_guard_lang", newLang);
+    applyStaticTranslations();
+    renderDemoCases();
+    updateTopbarMetrics();
+    if (state.currentReview) {
+      renderGovernancePane();
+      renderDocumentPane(false);
+    }
+    renderAuditVerifyBanner();
+    renderAuditTimeline();
+  }
+
+  // ==================== 顶部导航快速状态指标条 ====================
+  function updateTopbarMetrics() {
+    const piiEl = document.getElementById("metric-pii-val");
+    const injEl = document.getElementById("metric-inj-val");
+    const scoreEl = document.getElementById("metric-score-val");
+    const auditEl = document.getElementById("metric-audit-val");
+
+    if (!state.currentReview) {
+      piiEl.textContent = "—";
+      piiEl.className = "metric-value";
+      injEl.textContent = t("statusStandby");
+      injEl.className = "metric-value";
+      scoreEl.textContent = "—";
+      scoreEl.className = "metric-value";
+    } else {
+      const rev = state.currentReview;
+      piiEl.textContent = t("piiUnit", {
+        total: rev.total_redactions,
+        unique: rev.unique_entities,
+      });
+      piiEl.className = "metric-value status-ok";
+
+      if (rev.injection_result && rev.injection_result.blocked) {
+        injEl.textContent = t("statusInjBlocked");
+        injEl.className = "metric-value status-danger";
+      } else if (rev.injection_result && rev.injection_result.hit_count > 0) {
+        injEl.textContent = t("statusInjWarn");
+        injEl.className = "metric-value status-warn";
+      } else {
+        injEl.textContent = t("statusInjPassed");
+        injEl.className = "metric-value status-ok";
+      }
+
+      const rScore = rev.review_report ? rev.review_report.risk_score : 0;
+      const rLevel = rev.review_report ? rev.review_report.risk_level : "low";
+      const levelLabel =
+        rLevel === "high" ? t("riskHigh") : rLevel === "medium" ? t("riskMedium") : t("riskLow");
+      scoreEl.textContent = `${rScore} / 100 · ${levelLabel}`;
+      scoreEl.className =
+        "metric-value " +
+        (rLevel === "high" ? "status-danger" : rLevel === "medium" ? "status-warn" : "status-ok");
+    }
+
+    if (!state.auditVerifyResult) {
+      auditEl.textContent = t("statusChecking");
+      auditEl.className = "metric-value";
+    } else if (state.auditVerifyResult.valid) {
+      auditEl.textContent = `${t("statusAuditValid")} (${state.auditVerifyResult.total_events})`;
+      auditEl.className = "metric-value status-ok";
+    } else {
+      auditEl.textContent = `${t("statusAuditBroken")} #${state.auditVerifyResult.broken_seq}`;
+      auditEl.className = "metric-value status-danger";
+    }
+  }
+
+  // ==================== 模块 1：加载并渲染 3 套一键演示样例 ====================
+  async function loadDemoCases() {
+    try {
+      const data = await apiRequest("/api/v1/demo-cases");
+      state.demoCases = Array.isArray(data.cases) ? data.cases : [];
+      renderDemoCases();
+    } catch (_) {
+      // apiRequest 已弹出全局提示条
+    }
+  }
+
+  function getLocalizedDemoField(caseObj, fieldName) {
+    const fieldVal = caseObj[fieldName];
+    if (fieldVal && typeof fieldVal === "object") {
+      return fieldVal[state.lang] || fieldVal.zh_hk || fieldVal.zh_cn || fieldVal.en || "";
+    }
+    const flatKey = `${fieldName}_${state.lang}`;
+    return caseObj[flatKey] || String(fieldVal || "");
+  }
+
+  function renderDemoCases() {
+    const grid = document.getElementById("demo-cases-grid");
+    clearNode(grid);
+
+    const circleNums = ["①", "②", "③"];
+    state.demoCases.forEach((demoCase, idx) => {
+      const isRedTeam = demoCase.case_id === "red_team_injection";
+      const isActive = state.activeCaseId === demoCase.case_id;
+
+      const loadEditorBtn = el(
+        "button",
+        {
+          type: "button",
+          className: "btn-link",
+          text: t("demoLoadEditor"),
+          onClick: (ev) => {
+            ev.stopPropagation();
+            loadDemoIntoManualEditor(demoCase);
+          },
+        }
+      );
+
+      const card = el(
+        "div",
+        {
+          className:
+            "demo-card" +
+            (isRedTeam ? " demo-redteam" : "") +
+            (isActive ? " active" : ""),
+          attrs: {
+            role: "button",
+            tabindex: "0",
+            "data-case-id": demoCase.case_id,
+          },
+          onClick: () => runDemoCaseReview(demoCase.case_id),
+        },
+        [
+          el("div", {}, [
+            el("div", { className: "demo-card-top" }, [
+              el("span", {
+                className: "demo-num-tag",
+                text: `${circleNums[idx] || idx + 1} ${t("demoBadgePrefix")} 0${idx + 1}`,
+              }),
+              el("span", {
+                className: "badge-mono",
+                text: demoCase.case_id,
+              }),
+            ]),
+            el("h3", {
+              className: "demo-card-title",
+              text: getLocalizedDemoField(demoCase, "title"),
+            }),
+            el("p", {
+              className: "demo-card-summary",
+              text: getLocalizedDemoField(demoCase, "summary"),
+            }),
+          ]),
+          el("div", { className: "demo-card-footer" }, [
+            el("span", { className: "demo-run-cta", text: t("demoRunCta") }),
+            loadEditorBtn,
+          ]),
+        ]
+      );
+
+      card.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          runDemoCaseReview(demoCase.case_id);
+        }
+      });
+
+      grid.appendChild(card);
+    });
+  }
+
+  function loadDemoIntoManualEditor(demoCase) {
+    const textarea = document.getElementById("manual-textarea");
+    const detArea = document.getElementById("manual-det-json");
+    const detDetails = document.getElementById("det-payload-details");
+
+    textarea.value = demoCase.text || "";
+    if (demoCase.deterministic_payload) {
+      detArea.value = JSON.stringify(demoCase.deterministic_payload, null, 2);
+      detDetails.open = true;
+    } else {
+      detArea.value = "";
+    }
+    textarea.focus();
+  }
+
+  // ==================== 发起审查（演示样例 / 文本粘贴 / 文件上传） ====================
+  function parseOptionalDeterministicJson() {
+    const rawJson = document.getElementById("manual-det-json").value.trim();
+    if (!rawJson) return null;
+    let parsed;
+    try {
+      parsed = JSON.parse(rawJson);
+    } catch (_) {
+      showGlobalAlert("JSON FORMAT ERROR", t("invalidDetJsonMsg"), "error");
+      showToast(t("invalidDetJsonMsg"), "error");
+      throw new Error("Invalid deterministic_payload JSON");
+    }
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+      showGlobalAlert("JSON FORMAT ERROR", t("invalidDetJsonMsg"), "error");
+      showToast(t("invalidDetJsonMsg"), "error");
+      throw new Error("deterministic_payload must be an object");
+    }
+    return parsed;
+  }
+
+  function setReviewLoading(isLoading) {
+    const loadingCard = document.getElementById("review-loading-card");
+    const emptyCard = document.getElementById("left-empty-card");
+    const resultsBox = document.getElementById("governance-results");
+    const submitBtn = document.getElementById("btn-submit-text");
+
+    loadingCard.hidden = !isLoading;
+    submitBtn.disabled = isLoading;
+    if (isLoading) {
+      emptyCard.hidden = true;
+      resultsBox.hidden = true;
+    } else if (state.currentReview) {
+      emptyCard.hidden = true;
+      resultsBox.hidden = false;
+    } else {
+      emptyCard.hidden = false;
+      resultsBox.hidden = true;
+    }
+  }
+
+  function applyReviewResponse(reviewData, knownRawText = null) {
+    hideGlobalAlert();
+    state.currentReview = reviewData;
+    state.knownRawText = knownRawText;
+    state.restoredText = null;
+    state.viewMode = "redacted";
+    state.isPurged = false;
+    state.activeHighlight = null;
+
+    renderDemoCases();
+    updateTopbarMetrics();
+    renderGovernancePane();
+    renderDocumentPane(false);
+    refreshAuditPanel();
+  }
+
+  async function runDemoCaseReview(caseId) {
+    state.activeCaseId = caseId;
+    renderDemoCases();
+    setReviewLoading(true);
+
+    const matchedDemo = state.demoCases.find((c) => c.case_id === caseId);
+    const demoRaw = matchedDemo ? matchedDemo.text : null;
+
+    try {
+      const reviewData = await apiRequest("/api/v1/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          case_id: caseId,
+          include_hallucination_probe: true,
+        }),
+      });
+      applyReviewResponse(reviewData, demoRaw);
+    } catch (_) {
+      // 错误提示已由 apiRequest 统一展示
+    } finally {
+      setReviewLoading(false);
+    }
+  }
+
+  async function runManualTextReview() {
+    let detPayload = null;
+    try {
+      detPayload = parseOptionalDeterministicJson();
+    } catch (_) {
+      return;
+    }
+
+    const rawText = document.getElementById("manual-textarea").value;
+    state.activeCaseId = null;
+    renderDemoCases();
+    setReviewLoading(true);
+
+    const bodyObj = { text: rawText };
+    if (detPayload) {
+      bodyObj.deterministic_payload = detPayload;
+    }
+
+    try {
+      const reviewData = await apiRequest("/api/v1/review", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(bodyObj),
+      });
+      applyReviewResponse(reviewData, rawText);
+    } catch (_) {
+      // 后端 400（如空文本、非法工具参数）将自动由 apiRequest 弹出可读告警条
+    } finally {
+      setReviewLoading(false);
+    }
+  }
+
+  async function runFileUploadReview(file) {
+    if (!file) return;
+    let detPayload = null;
+    try {
+      detPayload = parseOptionalDeterministicJson();
+    } catch (_) {
+      return;
+    }
+
+    const pill = document.getElementById("selected-file-pill");
+    const sizeKb = (file.size / 1024).toFixed(1);
+    pill.textContent = `📎 ${file.name} (${sizeKb} KB)`;
+    pill.hidden = false;
+
+    state.activeCaseId = null;
+    renderDemoCases();
+    setReviewLoading(true);
+
+    const formData = new FormData();
+    formData.append("file", file);
+    if (detPayload) {
+      formData.append("deterministic_payload", JSON.stringify(detPayload));
+    }
+
+    try {
+      const reviewData = await apiRequest("/api/v1/review-file", {
+        method: "POST",
+        body: formData,
+      });
+      applyReviewResponse(reviewData, null);
+    } catch (_) {
+      // 后端 400（如空文件、损坏 PDF、不支持后缀、超过 10MB）由 apiRequest 显式提示
+    } finally {
+      setReviewLoading(false);
+    }
+  }
+
+  // ==================== 模块 2 左侧：审查结果与治理面板渲染 ====================
+  function renderGovernancePane() {
+    const rev = state.currentReview;
+    if (!rev) return;
+
+    renderInjectionBanner(rev);
+    renderRiskScoreCard(rev);
+    renderMcpDeterministicCard(rev);
+    renderVerifiedFindingsCard(rev);
+    renderHallucinationShield(rev);
+    renderHitlApprovalCard(rev);
+  }
+
+  function severityBadgeNode(severity) {
+    const sev = String(severity || "low").toLowerCase();
+    if (sev === "high") return el("span", { className: "badge badge-high", text: t("riskHigh") });
+    if (sev === "medium") return el("span", { className: "badge badge-medium", text: t("riskMedium") });
+    return el("span", { className: "badge badge-low", text: t("riskLow") });
+  }
+
+  // 1) 提示词注入拦截告警横幅
+  function renderInjectionBanner(rev) {
+    const slot = document.getElementById("injection-banner-slot");
+    clearNode(slot);
+
+    const inj = rev.injection_result || {};
+    const findings = Array.isArray(inj.findings) ? inj.findings : [];
+
+    if (!inj.blocked && (!inj.hit_count || inj.hit_count === 0)) {
+      slot.appendChild(
+        el("div", { className: "injection-pass-strip" }, [
+          el("span", { text: t("injPassText") }),
+          el("span", { className: "badge badge-low", text: "ALLOW" }),
+        ])
+      );
+      return;
+    }
+
+    const isBlocked = Boolean(inj.blocked);
+    const bannerClass = isBlocked ? "injection-blocked-banner" : "injection-warn-banner";
+
+    const listEl = el("div", { className: "inj-findings-list" });
+    findings.forEach((f, idx) => {
+      const hlId = `inj-${idx}`;
+      const isSelected = state.activeHighlight && state.activeHighlight.id === hlId;
+      const itemNode = el(
+        "div",
+        {
+          className: "inj-finding-item" + (isSelected ? " active" : ""),
+          onClick: () => {
+            activateClauseHighlight({
+              id: hlId,
+              sourceType: "injection",
+              start: f.start,
+              end: f.end,
+              maskedSnippet: f.masked_snippet || "",
+              ruleName: f.rule_name || "",
+              style: f.severity === "high" ? "hl-high" : "hl-medium",
+            });
+          },
+        },
+        [
+          el("div", { className: "inj-finding-top" }, [
+            el("div", { className: "finding-badges" }, [
+              severityBadgeNode(f.severity),
+              el("span", { className: "badge-mono", text: f.rule_name }),
+              el("span", { className: "badge badge-info", text: f.category }),
+            ]),
+            el("code", { className: "inj-snippet-code", text: f.masked_snippet || "" }),
+          ]),
+          el("div", {
+            className: "inj-finding-desc",
+            text: `${f.description || ""}  [${f.start}..${f.end}]`,
+          }),
+        ]
+      );
+      listEl.appendChild(itemNode);
+    });
+
+    const headerBadges = [
+      el("span", {
+        className: isBlocked ? "badge badge-high" : "badge badge-medium",
+        text: `HITS: ${inj.hit_count}`,
+      }),
+    ];
+    if (rev.llm_skipped) {
+      headerBadges.push(
+        el("span", { className: "badge badge-high", text: t("injShortCircuitTag") })
+      );
+    }
+
+    slot.appendChild(
+      el("div", { className: bannerClass }, [
+        el("div", { className: "inj-banner-header" }, [
+          el("h3", {
+            className: "inj-banner-title",
+            text: isBlocked ? t("injBlockedTitle") : t("injWarnTitle"),
+          }),
+          el("div", { className: "finding-badges" }, headerBadges),
+        ]),
+        el("p", {
+          className: "inj-banner-action",
+          text: `${inj.recommended_action || ""} (${t("injClickHint")})`,
+        }),
+        listEl,
+      ])
+    );
+  }
+
+  // 2) 综合风险评分仪表与 Verifier 总结卡片
+  function renderRiskScoreCard(rev) {
+    const card = document.getElementById("risk-gauge-card");
+    clearNode(card);
+
+    const report = rev.review_report || {};
+    const score = Number(report.risk_score || 0);
+    const level = String(report.risk_level || "low").toLowerCase();
+    const stats = report.stats || {};
+    const meta = rev.analysis_metadata || {};
+
+    let modeText = t("metaModeFallback");
+    if (rev.llm_skipped || meta.mode === "skipped_due_to_injection") {
+      modeText = t("metaModeSkipped");
+    } else if (meta.mode === "llm") {
+      modeText = t("metaModeLlm");
+    }
+
+    const fillEl = el("div", {
+      className: `progress-fill level-${level}`,
+    });
+    fillEl.style.width = `${Math.max(2, Math.min(100, score))}%`;
+
+    card.appendChild(
+      el("div", { className: "subcard-header" }, [
+        el("h3", { className: "subcard-title", text: t("scoreCardTitle") }),
+        severityBadgeNode(level),
+      ])
+    );
+
+    card.appendChild(
+      el("div", { className: "score-top-row" }, [
+        el("div", { className: "score-number-group" }, [
+          el("span", { className: `score-big level-${level}`, text: score }),
+          el("span", { className: "score-denom", text: "/ 100" }),
+        ]),
+        el("span", {
+          className: "badge-mono",
+          text: t("metaAuditWritten", { count: rev.audit_events_count || 0 }),
+        }),
+      ])
+    );
+
+    card.appendChild(el("div", { className: "progress-track" }, [fillEl]));
+
+    if (report.summary) {
+      card.appendChild(
+        el("div", { className: "verifier-summary-box", text: report.summary })
+      );
+    }
+
+    card.appendChild(
+      el("div", { className: "stats-mini-grid" }, [
+        el("div", { className: "stat-mini-box" }, [
+          el("div", { className: "stat-mini-num", text: stats.verified_count ?? 0 }),
+          el("div", { className: "stat-mini-label", text: t("statVerified") }),
+        ]),
+        el("div", { className: "stat-mini-box" }, [
+          el("div", { className: "stat-mini-num", text: stats.high_count ?? 0 }),
+          el("div", { className: "stat-mini-label", text: t("statHigh") }),
+        ]),
+        el("div", { className: "stat-mini-box" }, [
+          el("div", { className: "stat-mini-num", text: stats.deterministic_failure_count ?? 0 }),
+          el("div", { className: "stat-mini-label", text: t("statDetFail") }),
+        ]),
+        el("div", { className: "stat-mini-box" }, [
+          el("div", { className: "stat-mini-num", text: stats.filtered_hallucination_count ?? 0 }),
+          el("div", { className: "stat-mini-label", text: t("statHallucination") }),
+        ]),
+      ])
+    );
+
+    const metaPills = [el("span", { className: "badge badge-info", text: modeText })];
+    if (typeof meta.elapsed_ms === "number") {
+      metaPills.push(
+        el("span", { className: "badge-mono", text: `${meta.elapsed_ms.toFixed(1)} ms` })
+      );
+    }
+    if (Array.isArray(meta.rag_rules_used) && meta.rag_rules_used.length > 0) {
+      metaPills.push(
+        el("span", {
+          className: "badge-mono",
+          text: `RAG: ${meta.rag_rules_used.join(", ")}`,
+        })
+      );
+    }
+    card.appendChild(el("div", { className: "analysis-meta-row" }, metaPills));
+  }
+
+  // 3) MCP 确定性硬校验卡片
+  function renderMcpDeterministicCard(rev) {
+    const card = document.getElementById("mcp-checks-card");
+    clearNode(card);
+
+    const detList = Array.isArray(rev.deterministic_results) ? rev.deterministic_results : [];
+
+    card.appendChild(
+      el("div", { className: "subcard-header" }, [
+        el("h3", { className: "subcard-title", text: t("mcpCardTitle") }),
+        el("span", { className: "badge-mono", text: `MCP (${detList.length})` }),
+      ])
+    );
+
+    if (detList.length === 0) {
+      card.appendChild(
+        el("p", { className: "section-desc", text: t("mcpEmptyText") })
+      );
+      return;
+    }
+
+    const listContainer = el("div", { className: "mcp-list" });
+    detList.forEach((item) => {
+      const passed = Boolean(item.passed);
+      const rLevel = String(item.risk_level || "low").toLowerCase();
+      const itemCls =
+        "mcp-item" +
+        (passed ? "" : rLevel === "high" ? " mcp-failed-high" : " mcp-failed-medium");
+
+      const toolKey = `tool_${item.tool_name}`;
+      const friendlyName = I18N[state.lang][toolKey] ? t(toolKey) : item.tool_name;
+
+      const rightBadges = [
+        el("span", {
+          className: passed ? "badge badge-low" : rLevel === "high" ? "badge badge-high" : "badge badge-medium",
+          text: passed ? t("mcpPassed") : t("mcpFailed"),
+        }),
+      ];
+      if (Array.isArray(item.rule_ids)) {
+        item.rule_ids.forEach((rid) => {
+          rightBadges.push(el("span", { className: "badge-mono", text: rid }));
+        });
+      }
+
+      // 提取工具特定确定性指标芯片
+      const metricChips = [];
+      if (typeof item.name_matched === "boolean") {
+        metricChips.push(
+          el("span", {
+            className: "badge-mono",
+            text: `${t("mcpMetricNameMatch")}: ${item.name_matched ? t("boolYes") : t("boolNo")}`,
+          })
+        );
+      }
+      if (typeof item.br_matched === "boolean") {
+        metricChips.push(
+          el("span", {
+            className: "badge-mono",
+            text: `${t("mcpMetricBrMatch")}: ${item.br_matched ? t("boolYes") : t("boolNo")}`,
+          })
+        );
+      }
+      if (typeof item.calculated_total === "number") {
+        metricChips.push(
+          el("span", {
+            className: "badge-mono",
+            text: `${t("mcpMetricCalcTotal")}: ${item.calculated_total.toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+          })
+        );
+      }
+      if (typeof item.declared_total === "number") {
+        metricChips.push(
+          el("span", {
+            className: "badge-mono",
+            text: `${t("mcpMetricDeclTotal")}: ${item.declared_total.toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+          })
+        );
+      }
+      if (typeof item.max_4week_hours === "number") {
+        metricChips.push(
+          el("span", {
+            className: "badge-mono",
+            text: `${t("mcpMetric4wHours")}: ${item.max_4week_hours} h`,
+          })
+        );
+      }
+      if (typeof item.effective_penalty_rate_pct === "number") {
+        metricChips.push(
+          el("span", {
+            className: "badge-mono",
+            text: `${t("mcpMetricPenaltyPct")}: ${item.effective_penalty_rate_pct.toFixed(2)}%`,
+          })
+        );
+      }
+
+      const issuesUl =
+        Array.isArray(item.issues) && item.issues.length > 0
+          ? el(
+              "ul",
+              { className: "mcp-issues-ul" },
+              item.issues.map((iss) => el("li", { text: iss }))
+            )
+          : null;
+
+      listContainer.appendChild(
+        el("div", { className: itemCls }, [
+          el("div", { className: "mcp-item-top" }, [
+            el("div", { className: "finding-badges" }, [
+              el("span", { className: "mcp-tool-title", text: friendlyName }),
+              el("span", { className: "badge-mono", text: item.tool_name }),
+            ]),
+            el("div", { className: "finding-badges" }, rightBadges),
+          ]),
+          metricChips.length > 0 ? el("div", { className: "mcp-metrics-chips" }, metricChips) : null,
+          el("p", { className: "mcp-summary-text", text: item.summary || "" }),
+          issuesUl,
+        ])
+      );
+    });
+
+    card.appendChild(listContainer);
+  }
+
+  // 4) 合规风险卡片列表（带法规出处、一键复制修改话术、点击高亮跳右侧原文）
+  function renderVerifiedFindingsCard(rev) {
+    const card = document.getElementById("verified-findings-card");
+    clearNode(card);
+
+    const report = rev.review_report || {};
+    const findings = Array.isArray(report.verified_findings) ? report.verified_findings : [];
+
+    card.appendChild(
+      el("div", { className: "subcard-header" }, [
+        el("h3", {
+          className: "subcard-title",
+          text: `${t("findingsCardTitle")} (${findings.length})`,
+        }),
+        el("span", { className: "section-desc", text: t("findingsClickTip") }),
+      ])
+    );
+
+    if (findings.length === 0) {
+      card.appendChild(
+        el("p", {
+          className: "section-desc",
+          text: rev.llm_skipped ? t("findingsEmptyBlocked") : t("findingsEmptyClean"),
+        })
+      );
+      return;
+    }
+
+    const listEl = el("div", { className: "findings-list" });
+
+    findings.forEach((f, idx) => {
+      const sev = String(f.severity || "medium").toLowerCase();
+      const hlId = `vf-${idx}`;
+      const isSelected = state.activeHighlight && state.activeHighlight.id === hlId;
+      const hasSpan = Number.isInteger(f.start) && Number.isInteger(f.end) && f.end > f.start;
+
+      const copyBtn = el("button", {
+        type: "button",
+        className: "btn btn-secondary btn-sm",
+        text: t("btnCopySuggestion"),
+        onClick: async (ev) => {
+          ev.stopPropagation();
+          const ok = await copyToClipboard(f.suggestion || "");
+          if (ok) {
+            copyBtn.textContent = t("btnCopied");
+            showToast(t("copySuccessToast"), "success");
+            window.setTimeout(() => {
+              copyBtn.textContent = t("btnCopySuggestion");
+            }, 1800);
+          }
+        },
+      });
+
+      const badges = [severityBadgeNode(sev)];
+      if (f.finding_id) badges.push(el("span", { className: "badge-mono", text: f.finding_id }));
+      if (f.rule_id) badges.push(el("span", { className: "badge badge-info", text: f.rule_id }));
+      if (typeof f.confidence === "number") {
+        badges.push(
+          el("span", {
+            className: "badge-mono",
+            text: `${Math.round(f.confidence * 100)}%`,
+          })
+        );
+      }
+
+      const locateText = hasSpan
+        ? t("locateClauseTag", { start: f.start, end: f.end })
+        : t("globalMissingTag");
+
+      const findingNode = el(
+        "article",
+        {
+          className: `finding-card sev-${sev}` + (isSelected ? " active" : ""),
+          attrs: { tabindex: "0", role: "button" },
+          onClick: () => {
+            if (!hasSpan && !f.quote) {
+              showToast(t("highlightNoAnchorToast"), "warning");
+              return;
+            }
+            activateClauseHighlight({
+              id: hlId,
+              sourceType: "verified_finding",
+              start: f.start,
+              end: f.end,
+              quote: f.quote || "",
+              style: sev === "high" ? "hl-high" : "hl-medium",
+            });
+          },
+        },
+        [
+          el("div", { className: "finding-top" }, [
+            el("div", { className: "finding-badges" }, badges),
+            el("span", { className: "finding-locate-tag", text: locateText }),
+          ]),
+          el("h4", { className: "finding-title", text: f.title || "" }),
+          f.description ? el("p", { className: "finding-desc", text: f.description }) : null,
+          el("div", { className: "finding-citation-box" }, [
+            el("strong", { text: t("citationLabel") }),
+            el("span", { text: f.citation || "" }),
+          ]),
+          el("div", { className: "finding-suggestion-box" }, [
+            el("div", { className: "finding-suggestion-header" }, [
+              el("span", { className: "finding-suggestion-label", text: t("suggestionLabel") }),
+              copyBtn,
+            ]),
+            el("div", { text: f.suggestion || "" }),
+          ]),
+        ]
+      );
+
+      findingNode.addEventListener("keydown", (ev) => {
+        if (ev.key === "Enter" || ev.key === " ") {
+          ev.preventDefault();
+          findingNode.click();
+        }
+      });
+
+      listEl.appendChild(findingNode);
+    });
+
+    card.appendChild(listEl);
+  }
+
+  // 5) Verifier 防幻觉拦截绿色盾牌卡片
+  function renderHallucinationShield(rev) {
+    const slot = document.getElementById("hallucination-shield-slot");
+    clearNode(slot);
+
+    const report = rev.review_report || {};
+    const filtered = Array.isArray(report.filtered_hallucinations)
+      ? report.filtered_hallucinations
+      : [];
+
+    if (filtered.length === 0) {
+      return;
+    }
+
+    const itemsNodes = filtered.map((item, idx) => {
+      const hlId = `hal-${idx}`;
+      const isSelected = state.activeHighlight && state.activeHighlight.id === hlId;
+      const hasEvSpan =
+        Number.isInteger(item.evidence_start) &&
+        Number.isInteger(item.evidence_end) &&
+        item.evidence_end > item.evidence_start;
+
+      return el(
+        "div",
+        {
+          className: "shield-item" + (isSelected ? " active" : ""),
+          onClick: () => {
+            if (!hasEvSpan && !item.evidence_quote) return;
+            activateClauseHighlight({
+              id: hlId,
+              sourceType: "hallucination_evidence",
+              start: item.evidence_start,
+              end: item.evidence_end,
+              quote: item.evidence_quote || "",
+              style: "hl-shield",
+            });
+          },
+        },
+        [
+          el("div", { className: "finding-top" }, [
+            el("div", {
+              className: "shield-item-title",
+              text: `${t("shieldClaimPrefix")}「${item.title || ""}」`,
+            }),
+            hasEvSpan
+              ? el("span", {
+                  className: "finding-locate-tag",
+                  text: t("shieldLocateHint", {
+                    start: item.evidence_start,
+                    end: item.evidence_end,
+                  }),
+                })
+              : null,
+          ]),
+          el("div", { className: "shield-item-reason", text: item.filter_reason || "" }),
+        ]
+      );
+    });
+
+    slot.appendChild(
+      el("div", { className: "hallucination-shield-card" }, [
+        el("div", { className: "shield-header" }, [
+          el("h3", {
+            className: "shield-title",
+            text: t("shieldTitle", { count: filtered.length }),
+          }),
+          el("span", { className: "badge badge-low", text: "ANTI-HALLUCINATION" }),
+        ]),
+        ...itemsNodes,
+      ])
+    );
+  }
+
+  // 6) HITL 人工审批熔断面板
+  function renderHitlApprovalCard(rev) {
+    const card = document.getElementById("hitl-approval-card");
+    clearNode(card);
+
+    const ticket = rev.approval_ticket;
+    if (!ticket) {
+      card.appendChild(
+        el("div", { className: "subcard-header" }, [
+          el("h3", { className: "subcard-title", text: t("hitlCardTitle") }),
+          el("span", { className: "badge badge-low", text: "AUTO-PASS" }),
+        ])
+      );
+      card.appendChild(el("p", { className: "section-desc", text: t("hitlNoNeedText") }));
+      return;
+    }
+
+    const status = String(ticket.status || "pending").toLowerCase();
+    let statusBadge;
+    if (status === "approved") {
+      statusBadge = el("span", { className: "badge badge-low", text: t("hitlStatusApproved") });
+    } else if (status === "rejected") {
+      statusBadge = el("span", { className: "badge badge-high", text: t("hitlStatusRejected") });
+    } else {
+      statusBadge = el("span", { className: "badge badge-medium", text: t("hitlStatusPending") });
+    }
+
+    card.appendChild(
+      el("div", { className: "subcard-header" }, [
+        el("div", { className: "finding-badges" }, [
+          el("h3", { className: "subcard-title", text: t("hitlCardTitle") }),
+          el("span", { className: "badge-mono", text: ticket.ticket_id }),
+        ]),
+        statusBadge,
+      ])
+    );
+
+    card.appendChild(
+      el("div", { className: "hitl-reason-box" }, [
+        el("strong", { text: t("hitlTriggerReason") }),
+        el("span", { text: ticket.reason || "" }),
+      ])
+    );
+
+    if (status === "pending") {
+      const reviewerInput = el("input", {
+        type: "text",
+        id: "hitl-reviewer-input",
+        className: "hitl-input",
+        placeholder: t("hitlReviewerPlaceholder"),
+        value: "hk_legal_director",
+      });
+      const commentInput = el("textarea", {
+        id: "hitl-comment-input",
+        className: "hitl-input",
+        placeholder: t("hitlCommentPlaceholder"),
+        attrs: { rows: "2" },
+      });
+
+      const approveBtn = el("button", {
+        type: "button",
+        className: "btn btn-success",
+        text: t("btnApproveTicket"),
+        onClick: () => submitHitlDecision(ticket.ticket_id, "approved", reviewerInput.value, commentInput.value, approveBtn, rejectBtn),
+      });
+      const rejectBtn = el("button", {
+        type: "button",
+        className: "btn btn-danger",
+        text: t("btnRejectTicket"),
+        onClick: () => submitHitlDecision(ticket.ticket_id, "rejected", reviewerInput.value, commentInput.value, approveBtn, rejectBtn),
+      });
+
+      card.appendChild(
+        el("div", { className: "hitl-form-grid" }, [
+          el("div", { className: "hitl-field" }, [
+            el("label", { attrs: { for: "hitl-reviewer-input" }, text: t("hitlReviewerLabel") }),
+            reviewerInput,
+          ]),
+          el("div", { className: "hitl-field" }, [
+            el("label", { attrs: { for: "hitl-comment-input" }, text: t("hitlCommentLabel") }),
+            commentInput,
+          ]),
+          el("div", { className: "hitl-actions-row" }, [approveBtn, rejectBtn]),
+        ])
+      );
+    } else {
+      card.appendChild(
+        el("div", { className: "hitl-decided-box" }, [
+          el("div", {}, [
+            el("strong", { text: t("hitlDecidedBy") }),
+            el("span", { text: ticket.reviewer || "—" }),
+          ]),
+          el("div", {}, [
+            el("strong", { text: t("hitlDecidedAt") }),
+            el("span", { text: ticket.decided_at || "—" }),
+          ]),
+          ticket.decision_comment
+            ? el("div", {}, [
+                el("strong", { text: t("hitlDecidedComment") }),
+                el("span", { text: ticket.decision_comment }),
+              ])
+            : null,
+        ])
+      );
+    }
+  }
+
+  async function submitHitlDecision(ticketId, decision, reviewer, comment, approveBtn, rejectBtn) {
+    approveBtn.disabled = true;
+    rejectBtn.disabled = true;
+    try {
+      const updatedTicket = await apiRequest(`/api/v1/approvals/${encodeURIComponent(ticketId)}/decision`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          decision,
+          reviewer,
+          comment: comment || "",
+        }),
+      });
+      hideGlobalAlert();
+      if (state.currentReview) {
+        state.currentReview.approval_ticket = updatedTicket;
+      }
+      renderHitlApprovalCard(state.currentReview);
+      showToast(
+        decision === "approved"
+          ? t("hitlDecisionToastApproved")
+          : t("hitlDecisionToastRejected"),
+        "success"
+      );
+      await refreshAuditPanel();
+    } catch (_) {
+      approveBtn.disabled = false;
+      rejectBtn.disabled = false;
+    }
+  }
+
+  // ==================== 模块 2 右侧：跨视图精确区间锚定、防 XSS 渲染与平滑滚动 ====================
+
+  function escapeRegExp(str) {
+    return str.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  }
+
+  /**
+   * 在当前展示文本（脱敏视图 redacted_text 或本地还原视图 restored_text）中精确解析高亮区间 [start, end]
+   */
+  function resolveHighlightRangeInDisplayText(displayText, hlSpec) {
+    if (!displayText || !hlSpec) return null;
+    const redactedText = state.currentReview ? state.currentReview.redacted_text : "";
+    const isRedactedView = state.viewMode === "redacted";
+
+    let resolved = null;
+
+    // 情形 1：来自 verified_finding 或 hallucination_evidence（原始锚点基于 redacted_text）
+    if (hlSpec.sourceType === "verified_finding" || hlSpec.sourceType === "hallucination_evidence") {
+      if (
+        isRedactedView &&
+        Number.isInteger(hlSpec.start) &&
+        Number.isInteger(hlSpec.end) &&
+        hlSpec.start >= 0 &&
+        hlSpec.end > hlSpec.start &&
+        hlSpec.end <= displayText.length
+      ) {
+        resolved = { start: hlSpec.start, end: hlSpec.end };
+      } else if (hlSpec.quote) {
+        // 先尝试直接子串查找（若 quote 不含脱敏占位符，在还原视图中可直接命中）
+        const directIdx = findClosestIndex(displayText, hlSpec.quote, hlSpec.start || 0);
+        if (directIdx >= 0) {
+          resolved = { start: directIdx, end: directIdx + hlSpec.quote.length };
+        } else {
+          // 若 quote 内部包含 [HKID_2] 等占位符，在还原视图中将占位符替换为通配以实现精确匹配
+          const parts = hlSpec.quote.split(PII_TOKEN_REGEX);
+          const tokens = hlSpec.quote.match(PII_TOKEN_REGEX) || [];
+          if (tokens.length > 0) {
+            let pattern = "";
+            for (let i = 0; i < parts.length; i++) {
+              pattern += escapeRegExp(parts[i]);
+              if (i < tokens.length) {
+                pattern += "[\\s\\S]{1,80}?";
+              }
+            }
+            const regex = new RegExp(pattern, "g");
+            let bestMatch = null;
+            let bestDist = Infinity;
+            let m;
+            while ((m = regex.exec(displayText)) !== null) {
+              const dist = Math.abs(m.index - (hlSpec.start || 0));
+              if (dist < bestDist) {
+                bestDist = dist;
+                bestMatch = { start: m.index, end: m.index + m[0].length };
+              }
+              if (m[0].length === 0) regex.lastIndex++;
+            }
+            if (bestMatch) resolved = bestMatch;
+          }
+        }
+      }
+    }
+
+    // 情形 2：来自 injection_result.findings（原始锚点基于脱敏前 raw_text）
+    if (!resolved && hlSpec.sourceType === "injection") {
+      const rawSource = state.restoredText || state.knownRawText;
+      if (
+        !isRedactedView &&
+        Number.isInteger(hlSpec.start) &&
+        Number.isInteger(hlSpec.end) &&
+        hlSpec.start >= 0 &&
+        hlSpec.end > hlSpec.start &&
+        hlSpec.end <= displayText.length
+      ) {
+        resolved = { start: hlSpec.start, end: hlSpec.end };
+      } else if (
+        isRedactedView &&
+        rawSource &&
+        Number.isInteger(hlSpec.start) &&
+        Number.isInteger(hlSpec.end) &&
+        hlSpec.start >= 0 &&
+        hlSpec.end > hlSpec.start &&
+        hlSpec.end <= rawSource.length
+      ) {
+        const rawSlice = rawSource.slice(hlSpec.start, hlSpec.end);
+        const idxInRedacted = findClosestIndex(redactedText, rawSlice, hlSpec.start);
+        if (idxInRedacted >= 0) {
+          resolved = { start: idxInRedacted, end: idxInRedacted + rawSlice.length };
+        }
+      }
+
+      // 针对未知 rawSource 的上传文件注入命中：基于零宽字符或 masked_snippet 前后缀匹配
+      if (!resolved) {
+        if (
+          (hlSpec.ruleName && hlSpec.ruleName.startsWith("zero_width")) ||
+          (hlSpec.maskedSnippet && hlSpec.maskedSnippet.startsWith("[ZERO_WIDTH"))
+        ) {
+          const zwRe = new RegExp(ZERO_WIDTH_REGEX.source, "g");
+          let m;
+          let best = null;
+          let bestDist = Infinity;
+          while ((m = zwRe.exec(displayText)) !== null) {
+            const d = Math.abs(m.index - (hlSpec.start || 0));
+            if (d < bestDist) {
+              bestDist = d;
+              best = { start: m.index, end: m.index + m[0].length };
+            }
+          }
+          if (best) resolved = best;
+        } else if (hlSpec.maskedSnippet && hlSpec.maskedSnippet.includes("***")) {
+          const [rawPrefix] = hlSpec.maskedSnippet.split("***");
+          if (rawPrefix) {
+            const prefixPattern = rawPrefix
+              .split("<ZW>")
+              .map((seg) =>
+                seg
+                  .split("")
+                  .map((ch) => (ch === " " ? "\\s+" : escapeRegExp(ch)))
+                  .join("[\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060\\u2066-\\u2069\\ufeff]*")
+              )
+              .join("[\\u180e\\u200b-\\u200f\\u202a-\\u202e\\u2060\\u2066-\\u2069\\ufeff]+");
+            try {
+              const pRe = new RegExp(prefixPattern, "g");
+              let m;
+              let bestIdx = -1;
+              let bestDist = Infinity;
+              while ((m = pRe.exec(displayText)) !== null) {
+                const d = Math.abs(m.index - (hlSpec.start || 0));
+                if (d < bestDist) {
+                  bestDist = d;
+                  bestIdx = m.index;
+                }
+                if (m[0].length === 0) pRe.lastIndex++;
+              }
+              if (bestIdx >= 0) {
+                const approxLen = Math.max(4, (hlSpec.end || bestIdx + 8) - (hlSpec.start || bestIdx));
+                resolved = {
+                  start: bestIdx,
+                  end: Math.min(displayText.length, bestIdx + approxLen),
+                };
+              }
+            } catch (_) {
+              // ignore regex fallback error
+            }
+          }
+        }
+      }
+
+      // 最终边界兜底
+      if (
+        !resolved &&
+        Number.isInteger(hlSpec.start) &&
+        Number.isInteger(hlSpec.end) &&
+        displayText.length > 0
+      ) {
+        const clampedStart = Math.max(0, Math.min(displayText.length - 1, hlSpec.start));
+        const clampedEnd = Math.max(clampedStart + 1, Math.min(displayText.length, hlSpec.end));
+        resolved = { start: clampedStart, end: clampedEnd };
+      }
+    }
+
+    // 若命中的区间仅包含不可见零宽字符（宽度为 0px），向左右各扩展 2 个可见字符以便视觉框选清晰可见
+    if (resolved) {
+      const sliceText = displayText.slice(resolved.start, resolved.end);
+      const visibleAfterStrip = sliceText.replace(ZERO_WIDTH_REGEX, "");
+      if (visibleAfterStrip.length === 0) {
+        resolved = {
+          start: Math.max(0, resolved.start - 2),
+          end: Math.min(displayText.length, resolved.end + 3),
+        };
+      }
+    }
+
+    return resolved;
+  }
+
+  function findClosestIndex(haystack, needle, targetPos) {
+    if (!needle) return -1;
+    let idx = haystack.indexOf(needle);
+    if (idx === -1) return -1;
+    let bestIdx = idx;
+    let bestDist = Math.abs(idx - targetPos);
+    while (idx !== -1) {
+      const dist = Math.abs(idx - targetPos);
+      if (dist < bestDist) {
+        bestDist = dist;
+        bestIdx = idx;
+      }
+      idx = haystack.indexOf(needle, idx + 1);
+    }
+    return bestIdx;
+  }
+
+  /**
+   * 将一段纯文本安全构造成 DOM Fragment：
+   * - 脱敏视图下自动将 [HKID_1] 等占位符包裹为 <span class="pii-token">
+   * - 若处于高亮区间内且存在零宽隐形字符，额外插入可视化 [ZW] 标记以便路演直观展示隐蔽注入点
+   */
+  function buildSafeTextFragment(segmentText, decoratePiiTokens, showZeroWidthBadge = false) {
+    const frag = document.createDocumentFragment();
+    if (!segmentText) return frag;
+
+    if (!decoratePiiTokens) {
+      appendTextWithOptionalZwBadges(frag, segmentText, showZeroWidthBadge);
+      return frag;
+    }
+
+    let lastIndex = 0;
+    const tokenRe = new RegExp(PII_TOKEN_REGEX.source, "g");
+    let match;
+    while ((match = tokenRe.exec(segmentText)) !== null) {
+      if (match.index > lastIndex) {
+        appendTextWithOptionalZwBadges(
+          frag,
+          segmentText.slice(lastIndex, match.index),
+          showZeroWidthBadge
+        );
+      }
+      frag.appendChild(
+        el("span", {
+          className: "pii-token",
+          text: match[0],
+        })
+      );
+      lastIndex = match.index + match[0].length;
+    }
+    if (lastIndex < segmentText.length) {
+      appendTextWithOptionalZwBadges(frag, segmentText.slice(lastIndex), showZeroWidthBadge);
+    }
+    return frag;
+  }
+
+  function appendTextWithOptionalZwBadges(parentFrag, rawChunk, showZeroWidthBadge) {
+    if (!showZeroWidthBadge || !ZERO_WIDTH_TEST_REGEX.test(rawChunk)) {
+      parentFrag.appendChild(document.createTextNode(rawChunk));
+      return;
+    }
+    const zwRe = new RegExp(ZERO_WIDTH_REGEX.source, "g");
+    let last = 0;
+    let m;
+    while ((m = zwRe.exec(rawChunk)) !== null) {
+      if (m.index > last) {
+        parentFrag.appendChild(document.createTextNode(rawChunk.slice(last, m.index)));
+      }
+      parentFrag.appendChild(el("span", { className: "zw-marker", text: "ZW" }));
+      last = m.index + m[0].length;
+    }
+    if (last < rawChunk.length) {
+      parentFrag.appendChild(document.createTextNode(rawChunk.slice(last)));
+    }
+  }
+
+  function activateClauseHighlight(hlSpec) {
+    state.activeHighlight = hlSpec;
+    renderGovernancePane();
+    renderDocumentPane(true);
+  }
+
+  function renderDocumentPane(scrollToMark = false) {
+    const rev = state.currentReview;
+    const emptyBox = document.getElementById("doc-empty-placeholder");
+    const preEl = document.getElementById("contract-pre");
+    const sessionBadge = document.getElementById("doc-session-badge");
+    const piiChipsBox = document.getElementById("doc-pii-chips");
+    const btnRedacted = document.getElementById("btn-view-redacted");
+    const btnRestore = document.getElementById("btn-view-restore");
+    const btnPurge = document.getElementById("btn-purge-pii");
+    const statusBar = document.getElementById("doc-status-bar");
+    const modeIndicator = document.getElementById("doc-mode-indicator");
+    const hlIndicator = document.getElementById("highlight-indicator");
+    const hlRangeText = document.getElementById("highlight-range-text");
+    const paneTitle = document.getElementById("doc-pane-title");
+
+    if (!rev) {
+      emptyBox.hidden = false;
+      preEl.hidden = true;
+      sessionBadge.hidden = true;
+      clearNode(piiChipsBox);
+      btnRedacted.disabled = true;
+      btnRestore.disabled = true;
+      btnPurge.disabled = true;
+      hlIndicator.hidden = true;
+      statusBar.className = "doc-status-bar";
+      modeIndicator.textContent = t("docStandbyHint");
+      paneTitle.textContent = t("docPaneTitle");
+      return;
+    }
+
+    emptyBox.hidden = true;
+    preEl.hidden = false;
+    btnRedacted.disabled = false;
+    // 注意：即使已销毁隐私（state.isPurged=true），也保留「本地授权还原」按钮可点击，以便现场演示后端 404 已销毁保护拦截效果！
+    btnRestore.disabled = false;
+    btnPurge.disabled = false;
+
+    paneTitle.textContent = rev.filename ? `${t("docPaneTitle")} · ${rev.filename}` : t("docPaneTitle");
+    sessionBadge.textContent = `session: ${rev.session_id.slice(0, 12)}…`;
+    sessionBadge.title = rev.session_id;
+    sessionBadge.hidden = false;
+
+    // 渲染 5 类香港 PII 命中计数胶囊
+    clearNode(piiChipsBox);
+    const piiSummary = rev.pii_summary || {};
+    Object.entries(piiSummary).forEach(([entityType, count]) => {
+      if (count > 0) {
+        piiChipsBox.appendChild(
+          el("span", {
+            className: "pii-stat-chip",
+            text: `${entityType} ×${count}`,
+          })
+        );
+      }
+    });
+
+    const isRedacted = state.viewMode === "redacted";
+    btnRedacted.classList.toggle("active", isRedacted);
+    btnRestore.classList.toggle("active", !isRedacted);
+
+    statusBar.className = "doc-status-bar";
+    if (!isRedacted) {
+      statusBar.classList.add("mode-restored");
+      modeIndicator.textContent = t("docModeRestored");
+    } else if (state.isPurged) {
+      statusBar.classList.add("mode-purged");
+      modeIndicator.textContent = t("docModePurged");
+    } else {
+      modeIndicator.textContent = t("docModeRedacted");
+    }
+
+    const displayText =
+      !isRedacted && state.restoredText !== null ? state.restoredText : rev.redacted_text || "";
+
+    clearNode(preEl);
+    const resolvedRange = state.activeHighlight
+      ? resolveHighlightRangeInDisplayText(displayText, state.activeHighlight)
+      : null;
+
+    let markEl = null;
+    if (resolvedRange && resolvedRange.end > resolvedRange.start) {
+      const beforeText = displayText.slice(0, resolvedRange.start);
+      const targetText = displayText.slice(resolvedRange.start, resolvedRange.end);
+      const afterText = displayText.slice(resolvedRange.end);
+
+      preEl.appendChild(buildSafeTextFragment(beforeText, isRedacted, false));
+
+      markEl = el("mark", {
+        id: "active-clause-mark",
+        className: `clause-highlight ${state.activeHighlight.style || "hl-medium"}`,
+      });
+      markEl.appendChild(
+        buildSafeTextFragment(
+          targetText,
+          isRedacted,
+          state.activeHighlight.sourceType === "injection"
+        )
+      );
+      preEl.appendChild(markEl);
+      preEl.appendChild(buildSafeTextFragment(afterText, isRedacted, false));
+
+      hlRangeText.textContent = t("highlightRangeLabel", {
+        start: resolvedRange.start,
+        end: resolvedRange.end,
+      });
+      hlIndicator.hidden = false;
+    } else {
+      preEl.appendChild(buildSafeTextFragment(displayText, isRedacted, false));
+      hlIndicator.hidden = true;
+    }
+
+    if (scrollToMark && markEl) {
+      window.requestAnimationFrame(() => {
+        markEl.scrollIntoView({ behavior: "smooth", block: "center" });
+      });
+    }
+  }
+
+  // 切换脱敏视图 / 本地授权还原（404 隐私已销毁时弹出显式保护提示条）
+  async function switchToRedactedView() {
+    if (!state.currentReview) return;
+    state.viewMode = "redacted";
+    renderDocumentPane(false);
+  }
+
+  async function switchToRestoredView() {
+    if (!state.currentReview) return;
+    const sessionId = state.currentReview.session_id;
+
+    try {
+      const res = await apiRequest(
+        `/api/v1/sessions/${encodeURIComponent(sessionId)}/restore`,
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            redacted_text: state.currentReview.redacted_text,
+          }),
+        },
+        {
+          badge: `404 · ${t("purgeProtected404Title")}`,
+          variant: "warning",
+        }
+      );
+      hideGlobalAlert();
+      state.restoredText = res.restored_text;
+      state.knownRawText = res.restored_text;
+      state.viewMode = "restored";
+      renderDocumentPane(false);
+      showToast(t("restoreSuccessToast"), "success");
+    } catch (err) {
+      state.restoredText = null;
+      state.viewMode = "redacted";
+      if (err && err.status === 404) {
+        state.isPurged = true;
+      }
+      renderDocumentPane(false);
+    }
+  }
+
+  async function purgeCurrentSessionPii() {
+    if (!state.currentReview) return;
+    const sessionId = state.currentReview.session_id;
+
+    try {
+      const res = await apiRequest(
+        `/api/v1/sessions/${encodeURIComponent(sessionId)}/pii`,
+        { method: "DELETE" }
+      );
+      state.restoredText = null;
+      state.viewMode = "redacted";
+      state.isPurged = true;
+      renderDocumentPane(false);
+
+      const toastMsg = t("purgeSuccessToast", {
+        count: res.purged_token_count ?? 0,
+        seq: res.audit_seq ?? "—",
+      });
+      showGlobalAlert("PII PURGED", res.message || toastMsg, "success");
+      showToast(toastMsg, "success");
+      await refreshAuditPanel();
+    } catch (_) {
+      // apiRequest 已显示错误提示
+    }
+  }
+
+  // ==================== 模块 3：底部 SHA-256 防篡改审计链验证面板 ====================
+  async function refreshAuditPanel(showVerifyToast = false) {
+    try {
+      const verifyData = await apiRequest("/api/v1/audit/verify");
+      state.auditVerifyResult = verifyData;
+      updateTopbarMetrics();
+      renderAuditVerifyBanner();
+
+      const params = new URLSearchParams({ limit: "50" });
+      if (state.auditScope === "session" && state.currentReview && state.currentReview.session_id) {
+        params.set("session_id", state.currentReview.session_id);
+      }
+      const eventsData = await apiRequest(`/api/v1/audit/events?${params.toString()}`);
+      state.auditEvents = Array.isArray(eventsData.events) ? eventsData.events : [];
+      renderAuditTimeline();
+
+      if (showVerifyToast) {
+        showToast(verifyData.reason || t("statusAuditValid"), verifyData.valid ? "success" : "error");
+      }
+    } catch (_) {
+      // apiRequest 已处理错误横幅
+    }
+  }
+
+  function renderAuditVerifyBanner() {
+    const container = document.getElementById("audit-verify-banner");
+    clearNode(container);
+    const v = state.auditVerifyResult;
+    if (!v) return;
+
+    if (v.valid) {
+      const hashNode = el("code", {
+        className: "verify-hash-pill",
+        text: v.head_hash || "GENESIS",
+        title: v.head_hash || "GENESIS",
+      });
+      container.appendChild(
+        el("div", { className: "verify-box verify-valid" }, [
+          el("div", {}, [
+            el("strong", {
+              text: t("auditValidBanner", { total: v.total_events ?? 0 }),
+            }),
+            hashNode,
+          ]),
+          el("span", { className: "badge badge-low", text: "VALID = TRUE" }),
+        ])
+      );
+    } else {
+      container.appendChild(
+        el("div", { className: "verify-box verify-broken" }, [
+          el("strong", {
+            text: t("auditBrokenBanner", {
+              seq: v.broken_seq ?? "?",
+              reason: v.reason || "",
+            }),
+          }),
+          el("span", { className: "badge badge-high", text: `BROKEN #${v.broken_seq}` }),
+        ])
+      );
+    }
+  }
+
+  function eventTypeBadge(eventType) {
+    const et = String(eventType || "");
+    let cls = "badge badge-info";
+    if (et === "injection_blocked") cls = "badge badge-high";
+    else if (et === "pii_purged" || et === "hitl_decided") cls = "badge badge-medium";
+    else if (et === "injection_passed" || et === "review_completed") cls = "badge badge-low";
+    return el("span", { className: cls, text: et });
+  }
+
+  function renderAuditTimeline() {
+    const listBox = document.getElementById("audit-timeline-list");
+    clearNode(listBox);
+
+    if (!state.auditEvents || state.auditEvents.length === 0) {
+      listBox.appendChild(
+        el("p", { className: "section-desc", text: t("auditEmptyEvents") })
+      );
+      return;
+    }
+
+    // 倒序展示最新审计区块在最上方，同时清晰保留 #seq 与 prev_hash -> event_hash 衔接关系
+    const ordered = [...state.auditEvents].sort((a, b) => Number(b.seq) - Number(a.seq));
+
+    ordered.forEach((ev) => {
+      const prevChip = el("span", {
+        className: "hash-chip",
+        text: `prev: ${shortHash(ev.prev_hash)}`,
+        title: `prev_hash: ${ev.prev_hash}`,
+        onClick: async () => {
+          if (await copyToClipboard(ev.prev_hash)) {
+            showToast(t("hashCopiedToast"), "info");
+          }
+        },
+      });
+      const currChip = el("span", {
+        className: "hash-chip hash-chip-current",
+        text: `sha256: ${shortHash(ev.event_hash)}`,
+        title: `event_hash: ${ev.event_hash}`,
+        onClick: async () => {
+          if (await copyToClipboard(ev.event_hash)) {
+            showToast(t("hashCopiedToast"), "success");
+          }
+        },
+      });
+
+      const tsShort = ev.timestamp ? ev.timestamp.replace("T", " ").slice(0, 19) + " UTC" : "";
+      const sessShort = ev.session_id ? ev.session_id.slice(0, 10) : "";
+
+      listBox.appendChild(
+        el("div", { className: "audit-event-row" }, [
+          el("span", { className: "audit-seq", text: `#${ev.seq}` }),
+          el("div", {}, [eventTypeBadge(ev.event_type)]),
+          el("div", { className: "audit-summary-col" }, [
+            el("div", { className: "audit-summary-text", text: ev.summary || "" }),
+            el("div", {
+              className: "audit-meta-sub",
+              text: `${tsShort} · session=${sessShort}…`,
+            }),
+          ]),
+          el("div", { className: "audit-hashes-col" }, [
+            prevChip,
+            el("span", { text: "→" }),
+            currChip,
+          ]),
+        ])
+      );
+    });
+  }
+
+  // ==================== 事件绑定与初始化 ====================
+  function bindEvents() {
+    // 1. 三语无刷新切换按钮
+    document.querySelectorAll(".lang-btn").forEach((btn) => {
+      btn.addEventListener("click", () => setLanguage(btn.dataset.lang));
+    });
+
+    // 2. 顶部审计指标点击平滑跳至底部审计链面板
+    document.getElementById("nav-metric-audit").addEventListener("click", () => {
+      document.getElementById("audit-chain-section").scrollIntoView({ behavior: "smooth" });
+    });
+
+    // 3. 关闭全局提示横幅
+    document.getElementById("btn-close-alert").addEventListener("click", hideGlobalAlert);
+
+    // 4. 接入区折叠/展开
+    document.getElementById("btn-toggle-intake").addEventListener("click", () => {
+      state.intakeCollapsed = !state.intakeCollapsed;
+      document.getElementById("intake-collapsible-body").hidden = state.intakeCollapsed;
+      document.getElementById("btn-toggle-intake").textContent = state.intakeCollapsed
+        ? t("btnExpandIntake")
+        : t("btnCollapseIntake");
+    });
+
+    // 5. 文件上传（点击 + 拖拽）
+    const dropzone = document.getElementById("file-dropzone");
+    const fileInput = document.getElementById("file-input");
+
+    dropzone.addEventListener("click", () => fileInput.click());
+    dropzone.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" || ev.key === " ") {
+        ev.preventDefault();
+        fileInput.click();
+      }
+    });
+
+    fileInput.addEventListener("change", () => {
+      if (fileInput.files && fileInput.files.length > 0) {
+        const selected = fileInput.files[0];
+        fileInput.value = "";
+        runFileUploadReview(selected);
+      }
+    });
+
+    dropzone.addEventListener("dragover", (ev) => {
+      ev.preventDefault();
+      dropzone.classList.add("dragover");
+    });
+    dropzone.addEventListener("dragleave", () => {
+      dropzone.classList.remove("dragover");
+    });
+    dropzone.addEventListener("drop", (ev) => {
+      ev.preventDefault();
+      dropzone.classList.remove("dragover");
+      if (ev.dataTransfer && ev.dataTransfer.files && ev.dataTransfer.files.length > 0) {
+        runFileUploadReview(ev.dataTransfer.files[0]);
+      }
+    });
+
+    // 6. 手动粘贴文本审查与辅助操作
+    document.getElementById("btn-submit-text").addEventListener("click", runManualTextReview);
+    document.getElementById("btn-clear-manual").addEventListener("click", () => {
+      document.getElementById("manual-textarea").value = "";
+      document.getElementById("manual-textarea").focus();
+    });
+    document.getElementById("btn-fill-det-sample").addEventListener("click", () => {
+      document.getElementById("manual-det-json").value = JSON.stringify(
+        {
+          verify_penalty_cap: {
+            penalty_rate_pct: 30.0,
+            contract_amount: 1000000.0,
+            penalty_amount: 300000.0,
+          },
+          verify_employment_468_and_mpf: {
+            weekly_hours: [20.0, 18.0, 16.0, 18.0],
+            employed_days: 90,
+            has_mpf_clause: false,
+          },
+        },
+        null,
+        2
+      );
+    });
+    document.getElementById("btn-clear-det-json").addEventListener("click", () => {
+      document.getElementById("manual-det-json").value = "";
+    });
+
+    // 7. 右侧原文隐私视图切换与一键销毁隐私
+    document.getElementById("btn-view-redacted").addEventListener("click", switchToRedactedView);
+    document.getElementById("btn-view-restore").addEventListener("click", switchToRestoredView);
+    document.getElementById("btn-purge-pii").addEventListener("click", purgeCurrentSessionPii);
+    document.getElementById("btn-clear-highlight").addEventListener("click", () => {
+      state.activeHighlight = null;
+      renderGovernancePane();
+      renderDocumentPane(false);
+    });
+
+    // 8. 底部审计链筛选与一键验链
+    document.getElementById("btn-verify-chain").addEventListener("click", () => {
+      refreshAuditPanel(true);
+    });
+    document.getElementById("btn-scope-all").addEventListener("click", () => {
+      state.auditScope = "all";
+      document.getElementById("btn-scope-all").classList.add("active");
+      document.getElementById("btn-scope-session").classList.remove("active");
+      refreshAuditPanel(false);
+    });
+    document.getElementById("btn-scope-session").addEventListener("click", () => {
+      state.auditScope = "session";
+      document.getElementById("btn-scope-session").classList.add("active");
+      document.getElementById("btn-scope-all").classList.remove("active");
+      refreshAuditPanel(false);
+    });
+  }
+
+  function init() {
+    applyStaticTranslations();
+    bindEvents();
+    updateTopbarMetrics();
+    loadDemoCases();
+    refreshAuditPanel(false);
+  }
+
+  if (document.readyState === "loading") {
+    document.addEventListener("DOMContentLoaded", init);
+  } else {
+    init();
+  }
+})();

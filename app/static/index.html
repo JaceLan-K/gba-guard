@@ -1,0 +1,329 @@
+<!DOCTYPE html>
+<html lang="zh-HK">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>GBA-Guard | 港企開戶與跨境合同安全審查工作台</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <!-- 顶部导航栏：品牌标识 + 快速状态指标条 + 繁/简/英三语无刷新切换 -->
+  <header class="topbar" role="banner">
+    <div class="topbar-inner">
+      <div class="brand-group">
+        <div class="brand-logo" aria-hidden="true">
+          <svg viewBox="0 0 32 32" width="28" height="28" fill="none">
+            <path d="M16 2.5L4.5 7.2v8.3c0 7.5 4.9 13.7 11.5 15.5 6.6-1.8 11.5-8 11.5-15.5V7.2L16 2.5z" fill="#1E4E8C" stroke="#7CC4FA" stroke-width="1.6"/>
+            <path d="M11.3 16.3l3.1 3.2 6.5-6.8" stroke="#34D399" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </div>
+        <div class="brand-titles">
+          <div class="brand-title-row">
+            <h1 class="brand-name">GBA-Guard</h1>
+            <span class="brand-tag" data-i18n="brandTag">HK RegTech · Agentic AI</span>
+          </div>
+          <p class="brand-subtitle" data-i18n="brandSubtitle">
+            港企開戶與跨境合同安全審查工作台 · 對齊香港 PCPD 2026.8《代理式人工智能指引》
+          </p>
+        </div>
+      </div>
+
+      <div class="topbar-metrics" aria-label="Governance Quick Metrics">
+        <div class="metric-pill" id="nav-metric-pii">
+          <span class="metric-label" data-i18n="metricPiiLabel">已脫敏實體</span>
+          <span class="metric-value" id="metric-pii-val">—</span>
+        </div>
+        <div class="metric-pill" id="nav-metric-inj">
+          <span class="metric-label" data-i18n="metricInjLabel">防注入狀態</span>
+          <span class="metric-value badge-neutral" id="metric-inj-val" data-i18n="statusStandby">待掃描</span>
+        </div>
+        <div class="metric-pill" id="nav-metric-score">
+          <span class="metric-label" data-i18n="metricScoreLabel">風險評分</span>
+          <span class="metric-value" id="metric-score-val">—</span>
+        </div>
+        <button type="button" class="metric-pill metric-pill-btn" id="nav-metric-audit" title="Jump to SHA-256 Audit Chain">
+          <span class="metric-label" data-i18n="metricAuditLabel">審計鏈狀態</span>
+          <span class="metric-value badge-neutral" id="metric-audit-val" data-i18n="statusChecking">核驗中</span>
+        </button>
+      </div>
+
+      <div class="lang-switcher" role="group" aria-label="Language Switcher">
+        <button type="button" class="lang-btn active" data-lang="zh_hk">繁體</button>
+        <button type="button" class="lang-btn" data-lang="zh_cn">简体</button>
+        <button type="button" class="lang-btn" data-lang="en">EN</button>
+      </div>
+    </div>
+  </header>
+
+  <!-- 全局错误/警告提示横幅（400 / 404 / 网络异常显式告警，严禁静默失败） -->
+  <div class="global-alert-wrapper" id="global-alert-wrapper" hidden>
+    <div class="global-alert" id="global-alert" role="alert">
+      <div class="global-alert-content">
+        <span class="global-alert-code" id="global-alert-code">ERROR</span>
+        <span class="global-alert-text" id="global-alert-text"></span>
+      </div>
+      <button type="button" class="global-alert-close" id="btn-close-alert" aria-label="Close">✕</button>
+    </div>
+  </div>
+
+  <!-- 轻提示悬浮栈 -->
+  <div class="toast-stack" id="toast-stack" aria-live="polite"></div>
+
+  <main class="workspace-container">
+    <!-- 模块 1：输入区与 3 套路演一键演示样例 -->
+    <section class="intake-section card" aria-labelledby="intake-heading">
+      <div class="section-header intake-header">
+        <div>
+          <h2 id="intake-heading" class="section-title" data-i18n="intakeTitle">
+            一鍵路演演示與合同單據接入
+          </h2>
+          <p class="section-desc" data-i18n="intakeDesc">
+            點擊下方 3 套典型香港開戶與大灣區跨境合同樣例即刻體驗全鏈路審查，或上傳 PDF / DOCX / TXT 文件及貼上文本審查
+          </p>
+        </div>
+        <button type="button" class="btn btn-ghost btn-sm" id="btn-toggle-intake" data-i18n="btnCollapseIntake">
+          收起接入面板
+        </button>
+      </div>
+
+      <div id="intake-collapsible-body">
+        <!-- 3 张一键演示样例卡片 -->
+        <div class="demo-grid" id="demo-cases-grid" aria-live="polite">
+          <!-- JS 调用 GET /api/v1/demo-cases 动态安全渲染 -->
+        </div>
+
+        <!-- 文件拖拽上传 + 手动粘贴文本双栏接入 -->
+        <div class="custom-input-grid">
+          <!-- 左侧：PDF/DOCX/TXT 上传 -->
+          <div class="upload-box" id="file-dropzone" tabindex="0" role="button" aria-label="Upload PDF DOCX TXT">
+            <input type="file" id="file-input" accept=".pdf,.docx,.txt,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,text/plain" hidden />
+            <div class="upload-icon" aria-hidden="true">📄</div>
+            <div class="upload-title" data-i18n="uploadTitle">拖拽或點擊上傳合同 / 開戶單據</div>
+            <div class="upload-hint" data-i18n="uploadHint">
+              支持 PDF、DOCX、TXT（兼容 UTF-8 / GB18030 繁簡混排，單文件最大 10 MB）
+            </div>
+            <div class="upload-actions">
+              <span class="btn btn-secondary btn-sm" id="btn-choose-file" data-i18n="btnChooseFile">選擇本地文件並審查</span>
+            </div>
+            <div class="selected-file-pill" id="selected-file-pill" hidden></div>
+          </div>
+
+          <!-- 右侧：手动粘贴合同文本 + 可选 MCP 参数 -->
+          <div class="paste-box">
+            <div class="paste-header">
+              <label for="manual-textarea" class="paste-label" data-i18n="pasteLabel">
+                手動貼上合同或開戶核對文本
+              </label>
+              <button type="button" class="btn-link" id="btn-clear-manual" data-i18n="btnClearText">清空文本</button>
+            </div>
+            <textarea
+              id="manual-textarea"
+              class="manual-textarea"
+              rows="4"
+              data-i18n-placeholder="pastePlaceholder"
+              placeholder="在此貼上繁/簡/英合同正文或開戶申請資料（系統將自動在本地完成香港 5 類敏感實體脫敏後再進入審查流水線）..."
+            ></textarea>
+
+            <details class="det-payload-details" id="det-payload-details">
+              <summary data-i18n="advancedMcpSummary">
+                可選：附加 MCP 確定性校驗參數（JSON，供手動文本或文件上傳核對金額/公司名/468工時/違約金）
+              </summary>
+              <div class="det-payload-inner">
+                <textarea
+                  id="manual-det-json"
+                  class="det-json-textarea"
+                  rows="3"
+                  spellcheck="false"
+                  placeholder='{"verify_penalty_cap": {"penalty_rate_pct": 25.0}}'
+                ></textarea>
+                <div class="det-helper-bar">
+                  <button type="button" class="btn-link" id="btn-fill-det-sample" data-i18n="btnFillDetSample">
+                    填入違約金與 468 工時示例 JSON
+                  </button>
+                  <button type="button" class="btn-link" id="btn-clear-det-json" data-i18n="btnClearDetJson">
+                    清空 JSON
+                  </button>
+                </div>
+              </div>
+            </details>
+
+            <div class="paste-footer">
+              <span class="privacy-note" data-i18n="localPrivacyNote">
+                🔒 本地零外發識別：HKID · +852 電話 · 商業登記證 BR · 銀行戶口 · 電郵
+              </span>
+              <button type="button" class="btn btn-primary" id="btn-submit-text" data-i18n="btnStartReview">
+                開始全鏈路安全審查
+              </button>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 模块 2：核心左右分栏工作台（左侧审查治理面板 + 右侧原文对照与隐私/审计控制） -->
+    <section class="split-workbench" aria-label="Compliance Review Split Workbench">
+      <!-- 左侧栏：审查结果与治理面板 -->
+      <div class="left-pane" id="left-governance-pane">
+        <!-- 审查加载状态卡 -->
+        <div class="card loading-card" id="review-loading-card" hidden>
+          <div class="spinner" aria-hidden="true"></div>
+          <div class="loading-title" data-i18n="loadingTitle">正在執行 PCPD 合規安全審查流水線...</div>
+          <div class="loading-steps" data-i18n="loadingSteps">
+            ① 提示詞注入掃描 → ② 香港 PII 本地可逆脫敏 → ③ MCP 確定性校驗 → ④ Verifier 防幻覺覆核 → ⑤ SHA-256 審計上鏈
+          </div>
+        </div>
+
+        <!-- 初始待命空状态卡 -->
+        <div class="card empty-state-card" id="left-empty-card">
+          <div class="empty-icon" aria-hidden="true">🛡️</div>
+          <h3 class="empty-title" data-i18n="emptyLeftTitle">尚未發起審查會話</h3>
+          <p class="empty-desc" data-i18n="emptyLeftDesc">
+            請點擊上方任一「路演演示樣例」卡片、上傳 PDF/DOCX/TXT 單據，或貼上合同文本以啟動全鏈路安全合規審查。
+          </p>
+        </div>
+
+        <!-- 审查完成后的完整治理结果区 -->
+        <div class="governance-stack" id="governance-results" hidden>
+          <!-- 1) 提示词注入拦截告警横幅 / 通过状态 -->
+          <div id="injection-banner-slot"></div>
+
+          <!-- 2) 综合风险评分仪表与 Verifier 总结 -->
+          <div class="card" id="risk-gauge-card"></div>
+
+          <!-- 3) MCP 确定性硬校验卡片 -->
+          <div class="card" id="mcp-checks-card"></div>
+
+          <!-- 4) 合规风险卡片列表（点击自动滚动并高亮右侧原文） -->
+          <div class="card" id="verified-findings-card"></div>
+
+          <!-- 5) Verifier 防幻觉拦截专区（有拦截记录时绿色盾牌突出展示） -->
+          <div id="hallucination-shield-slot"></div>
+
+          <!-- 6) HITL 人工审批熔断面板 -->
+          <div class="card" id="hitl-approval-card"></div>
+        </div>
+      </div>
+
+      <!-- 右侧栏：合同原文对照 + 脱敏/本地还原切换 + 一键销毁会话隐私 -->
+      <div class="right-pane" id="right-document-pane">
+        <div class="card doc-viewer-card">
+          <div class="doc-toolbar">
+            <div class="doc-meta">
+              <div class="doc-title-row">
+                <h3 class="doc-pane-title" id="doc-pane-title" data-i18n="docPaneTitle">合同與單據原文對照視圖</h3>
+                <span class="session-badge" id="doc-session-badge" hidden></span>
+              </div>
+              <div class="pii-chips-row" id="doc-pii-chips"></div>
+            </div>
+
+            <div class="doc-controls">
+              <div class="view-toggle-group" role="group" aria-label="Privacy View Mode">
+                <button
+                  type="button"
+                  class="btn btn-sm btn-view-mode active"
+                  id="btn-view-redacted"
+                  disabled
+                  data-i18n="btnRedactedView"
+                >
+                  🛡️ 脫敏視圖
+                </button>
+                <button
+                  type="button"
+                  class="btn btn-sm btn-view-mode"
+                  id="btn-view-restore"
+                  disabled
+                  data-i18n="btnRestoreView"
+                >
+                  🔓 本地授權還原
+                </button>
+              </div>
+
+              <button
+                type="button"
+                class="btn btn-danger btn-sm"
+                id="btn-purge-pii"
+                disabled
+                data-i18n="btnPurgePii"
+              >
+                🔥 一鍵銷毀會話私隱
+              </button>
+            </div>
+          </div>
+
+          <!-- 隐私视图模式与当前高亮锚点状态栏 -->
+          <div class="doc-status-bar" id="doc-status-bar">
+            <span class="doc-mode-indicator" id="doc-mode-indicator" data-i18n="docStandbyHint">
+              等待載入審查文檔（支持點擊左側風險卡自動滾動並高亮定位對應條款）
+            </span>
+            <div class="highlight-indicator" id="highlight-indicator" hidden>
+              <span class="highlight-range-text" id="highlight-range-text"></span>
+              <button type="button" class="btn-link btn-xs" id="btn-clear-highlight" data-i18n="btnClearHighlight">
+                清除高亮
+              </button>
+            </div>
+          </div>
+
+          <!-- 100% 防 XSS 纯 DOM 文本节点渲染容器 -->
+          <div class="contract-viewer-body" id="contract-viewer-body">
+            <div class="doc-empty-placeholder" id="doc-empty-placeholder">
+              <div class="doc-empty-icon" aria-hidden="true">📑</div>
+              <p data-i18n="docEmptyText">
+                審查啟動後，此處將安全展示脫敏後的合同正文（如 [HKID_1]、[BANK_ACC_1]），點擊左側任意合規風險卡或注入規則即可精確跳轉高亮。
+              </p>
+            </div>
+            <pre class="contract-pre" id="contract-pre" hidden></pre>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- 模块 3：底部 SHA-256 防篡改审计链验证面板 -->
+    <section class="audit-section card" id="audit-chain-section" aria-labelledby="audit-heading">
+      <div class="audit-header">
+        <div>
+          <div class="audit-title-row">
+            <h2 id="audit-heading" class="section-title" data-i18n="auditTitle">
+              SHA-256 防篡改審計哈希鏈與事件時間線
+            </h2>
+            <code class="hash-formula" title="Deterministic Tamper-Evident Hash Formula">
+              SHA-256(seq | timestamp | session_id | event_type | summary | metadata_json | prev_hash)
+            </code>
+          </div>
+          <p class="section-desc" data-i18n="auditDesc">
+            所有注入攔截、PII 脫敏統計、MCP 校驗、人工審批裁決與私隱銷毀操作均原子寫入 SQLite 哈希鏈，全程零敏感明文落盤
+          </p>
+        </div>
+
+        <div class="audit-actions">
+          <div class="scope-switch" role="group" aria-label="Audit Event Scope">
+            <button type="button" class="scope-btn active" id="btn-scope-all" data-scope="all" data-i18n="auditScopeAll">
+              全庫最近事件
+            </button>
+            <button type="button" class="scope-btn" id="btn-scope-session" data-scope="session" data-i18n="auditScopeSession">
+              當前會話事件
+            </button>
+          </div>
+
+          <button type="button" class="btn btn-primary btn-sm" id="btn-verify-chain" data-i18n="btnVerifyChain">
+            🔗 一鍵驗證審計鏈完整性
+          </button>
+        </div>
+      </div>
+
+      <!-- 验链结果横幅（valid=true 绿色通过 / valid=false 红色断链告警） -->
+      <div class="audit-verify-banner" id="audit-verify-banner"></div>
+
+      <!-- 审计事件时间线列表 -->
+      <div class="audit-timeline" id="audit-timeline-list"></div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <span data-i18n="footerText">
+      GBA-Guard RegTech Workbench · 本地可逆 PII 脫敏 · 零寬防注入短路 · MCP 確定性校驗 · Verifier 防幻覺 · HITL 熔斷與 SHA-256 審計鏈
+    </span>
+  </footer>
+
+  <script src="/static/app.js" defer></script>
+</body>
+</html>

@@ -12,7 +12,8 @@ from dotenv import load_dotenv
 from fastapi import FastAPI, File, Form, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 from starlette.datastructures import State
 
@@ -96,6 +97,9 @@ app.state.injection_guard = injection_guard
 app.state.rag = compliance_rag
 app.state.llm_client = llm_client
 app.state.verifier = compliance_verifier
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
 
 
 # ==================== 请求与响应 Pydantic 模型 ====================
@@ -505,7 +509,13 @@ def _run_compliance_review_pipeline(
     )
 
 
-# ==================== Day 1 基础接口（严格保持向后兼容） ====================
+# ==================== Day 5 Web 工作台首页与 Day 1 基础接口 ====================
+
+
+@app.get("/", response_class=FileResponse, tags=["Web Workbench"])
+async def serve_workbench_index() -> FileResponse:
+    """返回 GBA-Guard 繁/简/英三语左右分栏 Web 合规工作台首页。"""
+    return FileResponse(STATIC_DIR / "index.html", media_type="text/html")
 
 
 @app.get("/health", response_model=HealthResponse, tags=["System"])
