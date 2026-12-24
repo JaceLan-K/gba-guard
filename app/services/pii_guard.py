@@ -17,6 +17,7 @@ from dataclasses import dataclass
 import logging
 import re
 import threading
+from typing import Any
 import uuid
 
 logger = logging.getLogger(__name__)
@@ -379,12 +380,24 @@ class HongKongPIIGuard:
 
 
 class InMemoryPIIVault:
-    """线程安全的纯内存脱敏映射表仓库（LRU 淘汰，绝不落盘），供后续流程按 session_id 还原原文。"""
+    """线程安全的纯内存脱敏映射表仓库（LRU 淘汰，绝不落盘），供后续流程按 session_id 还原原文。
+
+    符合香港私隐专员公署（PCPD）2026 年 8 月《代理式人工智能指引》第 5.2 节关于
+    会话短期记忆与脱敏映射表即时安全销毁的合规要求。
+    """
 
     def __init__(self, max_sessions: int = 256) -> None:
         self._max_sessions = max(1, max_sessions)
         self._store: OrderedDict[str, dict[str, str]] = OrderedDict()
         self._lock = threading.Lock()
+
+    @staticmethod
+    def _validate_session_id(session_id: str) -> str:
+        """校验 `session_id` 非空且为合法字符串；为空或类型非法时抛出 `PIIGuardError`（`ValueError` 子类）。"""
+        if session_id is None or not isinstance(session_id, str) or not session_id.strip():
+            logger.warning("PII 内存仓库操作被拒绝：session_id 为空或类型非法")
+            raise PIIGuardError("session_id 不能为空")
+        return session_id.strip()
 
     def save(self, token_map: dict[str, str]) -> str:
         """将单次请求的 `token_map` 存入内存并返回 `session_id`。"""
@@ -393,7 +406,8 @@ class InMemoryPIIVault:
             self._store[session_id] = dict(token_map)
             self._store.move_to_end(session_id)
             while len(self._store) > self._max_sessions:
-                evicted_id, _ = self._store.popitem(last=False)
+                evicted_id, evicted_map = self._store.popitem(last=False)
+                evicted_map.clear()
                 logger.debug("PII 内存会话已触发容量淘汰 session_id=%s", evicted_id)
 
         logger.info(
@@ -403,6 +417,63 @@ class InMemoryPIIVault:
         )
         return session_id
 
+    def get(self, session_id: str) -> dict[str, str] | None:
+        """按 `session_id` 线程安全地读取映射表快照；若会话不存在或已销毁则返回 `None`。"""
+        clean_id = self._validate_session_id(session_id)
+        with self._lock:
+            token_map = self._store.get(clean_id)
+            if token_map is None:
+                return None
+            self._store.move_to_end(clean_id)
+            return dict(token_map)
+
+    def has_session(self, session_id: str) -> bool:
+        """查询指定 `session_id` 当前是否仍驻留在内存中（不打印且不暴露任何敏感明文）。"""
+        clean_id = self._validate_session_id(session_id)
+        with self._lock:
+            return clean_id in self._store
+
+    def session_count(self) -> int:
+        """返回当前内存中活跃的脱敏会话总数，供前端状态栏与合规审计展示。"""
+        with self._lock:
+            return len(self._store)
+
+    def delete(self, session_id: str) -> dict[str, Any]:
+        """线程安全地从内存中一键彻底销毁指定 `session_id` 的脱敏映射表（幂等安全）。
+
+        返回结构：`{"session_id": str, "deleted": bool, "purged_token_count": int}`。
+        安全约束：日志仅记录 `session_id` 与清除的 token 数量，绝不输出任何原始敏感明文。
+        """
+        clean_id = self._validate_session_id(session_id)
+        with self._lock:
+            token_map = self._store.pop(clean_id, None)
+            if token_map is None:
+                logger.info(
+                    "PII 内存会话销毁请求（会话不存在或已销毁） session_id=%s deleted=False purged_token_count=0",
+                    clean_id,
+                )
+                return {
+                    "session_id": clean_id,
+                    "deleted": False,
+                    "purged_token_count": 0,
+                }
+
+            purged_count = len(token_map)
+            token_map.clear()
+            remaining = len(self._store)
+
+        logger.info(
+            "PII 内存会话已一键销毁 session_id=%s deleted=True purged_token_count=%d active_sessions=%d",
+            clean_id,
+            purged_count,
+            remaining,
+        )
+        return {
+            "session_id": clean_id,
+            "deleted": True,
+            "purged_token_count": purged_count,
+        }
+
     def restore(
         self,
         session_id: str,
@@ -410,11 +481,12 @@ class InMemoryPIIVault:
         guard: HongKongPIIGuard | None = None,
     ) -> str:
         """按 `session_id` 从内存中取出映射表并还原文本。"""
+        clean_id = self._validate_session_id(session_id)
         with self._lock:
-            token_map = self._store.get(session_id)
+            token_map = self._store.get(clean_id)
             if token_map is None:
-                raise PIIGuardError(f"未找到或已过期的脱敏会话: {session_id}")
-            self._store.move_to_end(session_id)
+                raise PIIGuardError(f"未找到或已过期的脱敏会话: {clean_id}")
+            self._store.move_to_end(clean_id)
             snapshot = dict(token_map)
 
         active_guard = guard or HongKongPIIGuard()
