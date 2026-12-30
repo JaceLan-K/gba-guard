@@ -19,6 +19,11 @@ from starlette.datastructures import State
 
 from app.knowledge.demo_cases import get_demo_case, list_demo_cases
 from app.mcp_server import call_tool
+from app.services.amount_extractor import (
+    build_blocked_amount_extraction_result,
+    build_findings_from_amount_extraction,
+    extract_and_verify_pdf_amounts,
+)
 from app.services.audit_store import AuditStore, AuditStoreError
 from app.services.deterministic_tools import DeterministicCheckError
 from app.services.injection_guard import InjectionGuardError, PromptInjectionGuard
@@ -156,6 +161,10 @@ class ReviewResponse(BaseModel):
     deterministic_results: list[dict[str, Any]] = Field(
         ...,
         description="MCP 确定性合规核对工具执行结果列表",
+    )
+    amount_extraction: dict[str, Any] | None = Field(
+        default=None,
+        description="文本型 PDF 自动金额与分期确定性提取及 MCP Decimal 核算结果（未触发时为 None）",
     )
     llm_skipped: bool = Field(..., description="是否因触发高危提示词注入拦截而短路跳过 LLM 分析")
     analysis_metadata: dict[str, Any] = Field(..., description="LLM / 离线规则降级分析运行元数据")
@@ -315,6 +324,7 @@ def _run_compliance_review_pipeline(
     safe_filename: str | None = None,
     deterministic_payload: dict[str, Any] | None = None,
     hallucination_probe_candidates: list[dict[str, Any]] | None = None,
+    enable_pdf_amount_extraction: bool = False,
 ) -> ReviewResponse:
     """严格遵循香港私隐专员公署（PCPD）2026.8《代理式人工智能指引》顺序执行全链路安全审查。
 
@@ -341,6 +351,18 @@ def _run_compliance_review_pipeline(
     redacted_text, token_map, pii_summary = guard.redact(raw_text)
     deterministic_results = _execute_deterministic_checks(deterministic_payload)
 
+    is_blocked = bool(injection_result.get("blocked", False))
+    amount_extraction: dict[str, Any] | None = None
+    if enable_pdf_amount_extraction:
+        if is_blocked:
+            amount_extraction = build_blocked_amount_extraction_result()
+        else:
+            amount_extraction = extract_and_verify_pdf_amounts(
+                redacted_text,
+                already_redacted=True,
+                pii_guard=guard,
+            )
+
     # 将 token_map 存入纯内存仓库获取全局唯一 session_id，供本会话全部审计事件统一关联
     session_id = vault.save(token_map)
     total_redactions = sum(pii_summary.values())
@@ -348,7 +370,6 @@ def _run_compliance_review_pipeline(
     events_written = 0
 
     # 按严格流水线时序落盘审计事件 1：提示词注入检测结论
-    is_blocked = bool(injection_result.get("blocked", False))
     inj_event_type = "injection_blocked" if is_blocked else "injection_passed"
     inj_summary = (
         f"提示词注入防线触发高危拦截（命中 {injection_result['hit_count']} 项规则），已执行大模型调用短路保护"
@@ -424,6 +445,10 @@ def _run_compliance_review_pipeline(
         llm_skipped = False
         analysis_output = active_llm_client.analyze(redacted_text)
         candidate_findings = list(analysis_output.get("candidate_findings", []))
+        if amount_extraction is not None:
+            candidate_findings.extend(
+                build_findings_from_amount_extraction(amount_extraction)
+            )
         if hallucination_probe_candidates:
             candidate_findings.extend(hallucination_probe_candidates)
         analysis_metadata = {
@@ -501,6 +526,7 @@ def _run_compliance_review_pipeline(
         unique_entities=unique_entities,
         injection_result=injection_result,
         deterministic_results=deterministic_results,
+        amount_extraction=amount_extraction,
         llm_skipped=llm_skipped,
         analysis_metadata=analysis_metadata,
         review_report=review_report,
@@ -723,6 +749,9 @@ async def review_file(
     extracted_text = parse_document(content=content, filename=raw_basename)
     guard: HongKongPIIGuard = app.state.pii_guard
     safe_filename = guard.redact(raw_basename)[0] if raw_basename.strip() else raw_basename
+    should_extract_pdf_amounts = (
+        Path(raw_basename).suffix.lower() == ".pdf" and not parsed_det_payload
+    )
 
     return _run_compliance_review_pipeline(
         raw_text=extracted_text,
@@ -731,6 +760,7 @@ async def review_file(
         safe_filename=safe_filename,
         deterministic_payload=parsed_det_payload,
         hallucination_probe_candidates=None,
+        enable_pdf_amount_extraction=should_extract_pdf_amounts,
     )
 
 

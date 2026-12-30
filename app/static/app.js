@@ -185,6 +185,15 @@
       rptAuditHeadHash: "最新鏈頭 SHA-256 哈希",
       rptAuditTotalEvents: "審計鏈總事件數",
       rptAuditSessionLatest: "當前會話最新審計區塊",
+      pdfAmtSectionTitle: "PDF 合同金額與分期純確定性提取核算（零額外 Token）",
+      pdfAmtMatchedBadge: "僅此項合計一致",
+      pdfAmtMismatchBadge: "金額差額異常 · 待人工覆核",
+      pdfAmtManualBadge: "待人工覆核",
+      pdfAmtNoRewriteTag: "不改寫合同條款",
+      pdfAmtDiffOver: "多付差額",
+      pdfAmtDiffUnder: "少付差額",
+      pdfAmtPerCurrencyLabel: "分幣種小計",
+      pdfAmtQuotesLabel: "已定位原文片段（點擊右側高亮）：",
     },
 
     zh_cn: {
@@ -361,6 +370,15 @@
       rptAuditHeadHash: "最新链头 SHA-256 哈希",
       rptAuditTotalEvents: "审计链总事件数",
       rptAuditSessionLatest: "当前会话最新审计区块",
+      pdfAmtSectionTitle: "PDF 合同金额与分期纯确定性提取核算（零额外 Token）",
+      pdfAmtMatchedBadge: "仅此项合计一致",
+      pdfAmtMismatchBadge: "金额差额异常 · 待人工复核",
+      pdfAmtManualBadge: "待人工复核",
+      pdfAmtNoRewriteTag: "不改写合同条款",
+      pdfAmtDiffOver: "多付差额",
+      pdfAmtDiffUnder: "少付差额",
+      pdfAmtPerCurrencyLabel: "分币种小计",
+      pdfAmtQuotesLabel: "已定位原文片段（点击右侧高亮）：",
     },
 
     en: {
@@ -537,6 +555,15 @@
       rptAuditHeadHash: "Latest Head SHA-256 Hash",
       rptAuditTotalEvents: "Total Chained Events",
       rptAuditSessionLatest: "Latest Session Audit Block",
+      pdfAmtSectionTitle: "Deterministic PDF Amount & Installment Extraction (Zero Extra Tokens)",
+      pdfAmtMatchedBadge: "INSTALLMENT SUM MATCHED ONLY",
+      pdfAmtMismatchBadge: "AMOUNT MISMATCH · MANUAL REVIEW",
+      pdfAmtManualBadge: "MANUAL REVIEW REQUIRED",
+      pdfAmtNoRewriteTag: "NO CONTRACT REWRITE",
+      pdfAmtDiffOver: "Overpayment Diff",
+      pdfAmtDiffUnder: "Underpayment Diff",
+      pdfAmtPerCurrencyLabel: "Per-Currency Subtotal",
+      pdfAmtQuotesLabel: "Anchored Source Snippets (Click to Highlight):",
     },
   };
 
@@ -1461,10 +1488,12 @@
       );
     });
 
-    // 3. MCP 确定性校验结果
+    // 3. MCP 确定性校验结果（含文本型 PDF 自动金额与分期提取核算）
     const detList = Array.isArray(rev.deterministic_results) ? rev.deterministic_results : [];
+    const amtExt =
+      rev.amount_extraction && rev.amount_extraction.triggered ? rev.amount_extraction : null;
     lines.push("", `## ${t("rptSecMcp")}`, "");
-    if (detList.length === 0) {
+    if (detList.length === 0 && !amtExt) {
       lines.push(t("mcpEmptyText"));
     } else {
       detList.forEach((item, idx) => {
@@ -1489,6 +1518,27 @@
           });
         }
       });
+      if (amtExt) {
+        const stBadge =
+          amtExt.status === "matched"
+            ? t("pdfAmtMatchedBadge")
+            : amtExt.status === "mismatch"
+              ? t("pdfAmtMismatchBadge")
+              : t("pdfAmtManualBadge");
+        lines.push(
+          `### 3.${detList.length + 1} ${t("pdfAmtSectionTitle")} — ${stBadge}`
+        );
+        if (amtExt.summary) {
+          lines.push(`- ${amtExt.summary}`);
+        }
+        if (Array.isArray(amtExt.currency_breakdown) && amtExt.currency_breakdown.length > 0) {
+          amtExt.currency_breakdown.forEach((b) => {
+            lines.push(
+              `  - ${t("pdfAmtPerCurrencyLabel")} (\`${b.currency}\`, ×${b.item_count}): ${b.currency} ${Number(b.subtotal || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`
+            );
+          });
+        }
+      }
     }
 
     // 4. 通过 Verifier 的合规风险条款（含法规 ID、依据、修改建议）
@@ -1782,17 +1832,20 @@
     card.appendChild(el("div", { className: "analysis-meta-row" }, metaPills));
   }
 
-  // 3) MCP 确定性硬校验卡片（附纯 Python 确定性工具精算说明，避免误导点击跳转）
+  // 3) MCP 确定性硬校验卡片（附纯 Python 确定性工具精算说明，以及文本型 PDF 金额与分期自动提取核算）
   function renderMcpDeterministicCard(rev) {
     const card = document.getElementById("mcp-checks-card");
     clearNode(card);
 
     const detList = Array.isArray(rev.deterministic_results) ? rev.deterministic_results : [];
+    const amtExt =
+      rev.amount_extraction && rev.amount_extraction.triggered ? rev.amount_extraction : null;
+    const activeChecksCount = detList.length + (amtExt ? 1 : 0);
 
     card.appendChild(
       el("div", { className: "subcard-header mcp-card-header" }, [
         el("h3", { className: "subcard-title", text: t("mcpCardTitle") }),
-        el("span", { className: "badge-mono", text: `MCP (${detList.length})` }),
+        el("span", { className: "badge-mono", text: `MCP (${activeChecksCount})` }),
       ])
     );
 
@@ -1800,7 +1853,7 @@
       el("p", { className: "mcp-card-hint", text: t("mcpDeterministicHint") })
     );
 
-    if (detList.length === 0) {
+    if (detList.length === 0 && !amtExt) {
       card.appendChild(
         el("p", { className: "section-desc", text: t("mcpEmptyText") })
       );
@@ -1808,6 +1861,9 @@
     }
 
     const listContainer = el("div", { className: "mcp-list" });
+    if (amtExt) {
+      listContainer.appendChild(buildPdfAmountExtractionNode(amtExt));
+    }
     detList.forEach((item) => {
       const passed = Boolean(item.passed);
       const rLevel = String(item.risk_level || "low").toLowerCase();
@@ -1907,6 +1963,145 @@
     });
 
     card.appendChild(listContainer);
+  }
+
+  function buildPdfAmountExtractionNode(amtExt) {
+    const st = String(amtExt.status || "manual_review_required").toLowerCase();
+    const isMatched = st === "matched";
+    const isMismatch = st === "mismatch";
+
+    const itemCls =
+      "mcp-item" +
+      (isMatched ? "" : isMismatch ? " mcp-failed-high" : " mcp-failed-medium");
+
+    const statusBadge = el("span", {
+      className: isMatched ? "badge badge-low" : isMismatch ? "badge badge-high" : "badge badge-medium",
+      text: isMatched
+        ? t("pdfAmtMatchedBadge")
+        : isMismatch
+          ? t("pdfAmtMismatchBadge")
+          : t("pdfAmtManualBadge"),
+    });
+
+    const rightBadges = [statusBadge];
+    if (isMismatch) {
+      rightBadges.push(
+        el("span", { className: "badge badge-info", text: t("pdfAmtNoRewriteTag") })
+      );
+    }
+    if (!isMatched) {
+      rightBadges.push(el("span", { className: "badge-mono", text: "HK-COMM-02" }));
+    }
+
+    const metricChips = [];
+    const declObj = amtExt.declared_total;
+    if (declObj && typeof declObj.amount === "number") {
+      const ccyPrefix = declObj.currency ? `${declObj.currency} ` : "";
+      metricChips.push(
+        el("span", {
+          className: "badge-mono",
+          text: `${t("mcpMetricDeclTotal")}: ${ccyPrefix}${declObj.amount.toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+        })
+      );
+    }
+    if (typeof amtExt.calculated_total === "number") {
+      const calcCcy =
+        Array.isArray(amtExt.detected_currencies) && amtExt.detected_currencies.length === 1
+          ? `${amtExt.detected_currencies[0]} `
+          : "";
+      metricChips.push(
+        el("span", {
+          className: "badge-mono",
+          text: `${t("mcpMetricCalcTotal")}: ${calcCcy}${amtExt.calculated_total.toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+        })
+      );
+    }
+    if (isMismatch && typeof amtExt.abs_difference === "number") {
+      const diffLabel =
+        amtExt.difference_direction === "underpayment"
+          ? t("pdfAmtDiffUnder")
+          : t("pdfAmtDiffOver");
+      const diffCcy =
+        declObj && declObj.currency ? `${declObj.currency} ` : "";
+      metricChips.push(
+        el("span", {
+          className: "badge-mono",
+          text: `${diffLabel}: ${diffCcy}${amtExt.abs_difference.toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+        })
+      );
+    }
+    if (Array.isArray(amtExt.currency_breakdown) && amtExt.currency_breakdown.length > 1) {
+      amtExt.currency_breakdown.forEach((b) => {
+        metricChips.push(
+          el("span", {
+            className: "badge-mono",
+            text: `${t("pdfAmtPerCurrencyLabel")} ${b.currency} (×${b.item_count}): ${Number(b.subtotal || 0).toLocaleString("en-US", { minimumFractionDigits: 2 })}`,
+          })
+        );
+      });
+    }
+
+    const evList = Array.isArray(amtExt.evidence_quotes) ? amtExt.evidence_quotes : [];
+    let quotesBox = null;
+    if (evList.length > 0) {
+      const quoteItems = evList.map((ev, qIdx) => {
+        const hlId = `pdf-amt-q-${qIdx}`;
+        const hasSpan =
+          Number.isInteger(ev.start) && Number.isInteger(ev.end) && ev.end > ev.start;
+        const isSelected =
+          hasSpan && state.activeHighlight && state.activeHighlight.id === hlId;
+        return el(
+          "div",
+          {
+            className: "pdf-amt-quote-item" + (isSelected ? " active" : ""),
+            attrs: hasSpan ? { role: "button", tabindex: "0" } : {},
+            onClick: hasSpan
+              ? () => {
+                  activateClauseHighlight({
+                    id: hlId,
+                    sourceType: "verified_finding",
+                    start: ev.start,
+                    end: ev.end,
+                    quote: ev.quote || "",
+                    style: isMatched ? "hl-shield" : "hl-high",
+                  });
+                }
+              : undefined,
+          },
+          [
+            el("span", {
+              className: "badge-mono",
+              text: `${ev.label || ev.role || "#"} [${ev.start ?? "?"}..${ev.end ?? "?"}]`,
+            }),
+            el("span", {
+              className: "pdf-amt-quote-text",
+              text: ev.quote || "",
+            }),
+          ]
+        );
+      });
+      quotesBox = el("div", { className: "pdf-amt-quotes-box" }, [
+        el("div", { className: "pdf-amt-quotes-label", text: t("pdfAmtQuotesLabel") }),
+        ...quoteItems,
+      ]);
+    }
+
+    const toolBadgeText = amtExt.mcp_called
+      ? amtExt.mcp_tool_name || "verify_currency_and_amounts"
+      : "amount_extractor";
+
+    return el("div", { className: itemCls }, [
+      el("div", { className: "mcp-item-top" }, [
+        el("div", { className: "finding-badges" }, [
+          el("span", { className: "mcp-tool-title", text: t("pdfAmtSectionTitle") }),
+          el("span", { className: "badge-mono", text: toolBadgeText }),
+        ]),
+        el("div", { className: "finding-badges" }, rightBadges),
+      ]),
+      metricChips.length > 0 ? el("div", { className: "mcp-metrics-chips" }, metricChips) : null,
+      el("p", { className: "mcp-summary-text", text: amtExt.summary || "" }),
+      quotesBox,
+    ]);
   }
 
   // 4) 合规风险卡片列表（区分有原文区间的可点击定位条款 与 无原文区间的「全局缺失条款 · 全文未见」）
