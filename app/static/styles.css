@@ -1343,6 +1343,42 @@ body {
   margin-bottom: 3px;
 }
 
+.pdf-amt-quotes-box {
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+
+.pdf-amt-quotes-label {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--navy-800);
+}
+
+.pdf-amt-quote-item {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 5px 8px;
+  border: 1px solid var(--border-light);
+  border-radius: var(--radius-sm);
+  background: #ffffff;
+  font-size: 0.78rem;
+  cursor: pointer;
+}
+
+.pdf-amt-quote-item:hover,
+.pdf-amt-quote-item.active {
+  border-color: var(--navy-700);
+  background: #f5f9ff;
+}
+
+.pdf-amt-quote-text {
+  color: var(--text-secondary);
+}
+
 /* 4) 合规风险卡片列表 */
 .findings-list {
   display: flex;
