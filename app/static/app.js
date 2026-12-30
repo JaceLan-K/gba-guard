@@ -556,6 +556,9 @@
     intakeCollapsed: false,
     demoCases: [],
     activeCaseId: null,
+    loadedEditorCaseId: null,
+    detPayloadOrigin: null, // null | "demo" | "user_manual"
+    detPayloadConsumed: false,
     currentReview: null,
     lastReviewedAt: null,
     isLoading: false,
@@ -935,17 +938,50 @@
     });
   }
 
+  function clearDeterministicPayloadEditor(collapseDetails = true) {
+    const detArea = document.getElementById("manual-det-json");
+    const detDetails = document.getElementById("det-payload-details");
+    if (detArea) detArea.value = "";
+    if (collapseDetails && detDetails) detDetails.open = false;
+    state.detPayloadOrigin = null;
+    state.detPayloadConsumed = false;
+  }
+
+  function resetManualIntakeIsolation({ clearTextarea = true, clearFilePill = false } = {}) {
+    if (clearTextarea) {
+      const textarea = document.getElementById("manual-textarea");
+      if (textarea) textarea.value = "";
+    }
+    if (clearFilePill) {
+      const pill = document.getElementById("selected-file-pill");
+      if (pill) {
+        pill.textContent = "";
+        pill.hidden = true;
+      }
+    }
+    state.loadedEditorCaseId = null;
+    clearDeterministicPayloadEditor(true);
+  }
+
   function loadDemoIntoManualEditor(demoCase) {
     const textarea = document.getElementById("manual-textarea");
     const detArea = document.getElementById("manual-det-json");
     const detDetails = document.getElementById("det-payload-details");
+    const pill = document.getElementById("selected-file-pill");
+    if (pill) {
+      pill.textContent = "";
+      pill.hidden = true;
+    }
 
+    state.loadedEditorCaseId = demoCase.case_id || null;
     textarea.value = demoCase.text || "";
     if (demoCase.deterministic_payload) {
       detArea.value = JSON.stringify(demoCase.deterministic_payload, null, 2);
       detDetails.open = true;
+      state.detPayloadOrigin = "demo";
+      state.detPayloadConsumed = false;
     } else {
-      detArea.value = "";
+      clearDeterministicPayloadEditor(true);
     }
     textarea.focus();
   }
@@ -1086,6 +1122,7 @@
   }
 
   async function runDemoCaseReview(caseId) {
+    resetManualIntakeIsolation({ clearTextarea: true, clearFilePill: true });
     state.activeCaseId = caseId;
     renderDemoCases();
     setReviewLoading(true);
@@ -1118,6 +1155,13 @@
       return;
     }
 
+    const pill = document.getElementById("selected-file-pill");
+    if (pill) {
+      pill.textContent = "";
+      pill.hidden = true;
+    }
+    state.detPayloadConsumed = true;
+
     const rawText = document.getElementById("manual-textarea").value;
     state.activeCaseId = null;
     renderDemoCases();
@@ -1144,11 +1188,29 @@
 
   async function runFileUploadReview(file) {
     if (!file) return;
+
+    // 跨案例状态隔离：仅当空白文本编辑器下、由用户主动新填入且未消费过的 JSON 才随本次文件上传发送；
+    // 任何由上一案例载入（origin="demo" / loadedEditorCaseId!=null）、存在文本草稿或已消费的旧参数一律清空。
+    const manualTextVal = (document.getElementById("manual-textarea").value || "").trim();
+    const canAttachFreshManualDet =
+      state.detPayloadOrigin === "user_manual" &&
+      !state.detPayloadConsumed &&
+      state.loadedEditorCaseId === null &&
+      manualTextVal === "";
+
+    if (!canAttachFreshManualDet) {
+      resetManualIntakeIsolation({ clearTextarea: true, clearFilePill: false });
+    }
+
     let detPayload = null;
     try {
       detPayload = parseOptionalDeterministicJson();
     } catch (_) {
       return;
+    }
+
+    if (detPayload) {
+      clearDeterministicPayloadEditor(true);
     }
 
     const pill = document.getElementById("selected-file-pill");
@@ -2835,11 +2897,34 @@
       }
     });
 
-    // 6. 手动粘贴文本审查与辅助操作
+    // 6. 手动粘贴文本审查与辅助操作（含跨案例 MCP 参数状态隔离）
     document.getElementById("btn-submit-text").addEventListener("click", runManualTextReview);
+    document.getElementById("manual-textarea").addEventListener("input", () => {
+      const hasText = document.getElementById("manual-textarea").value.trim().length > 0;
+      if (!hasText) {
+        state.loadedEditorCaseId = null;
+        if (state.detPayloadOrigin === "demo" || state.detPayloadConsumed) {
+          clearDeterministicPayloadEditor(true);
+        }
+      }
+    });
     document.getElementById("btn-clear-manual").addEventListener("click", () => {
       document.getElementById("manual-textarea").value = "";
+      state.loadedEditorCaseId = null;
+      if (state.detPayloadOrigin === "demo" || state.detPayloadConsumed) {
+        clearDeterministicPayloadEditor(true);
+      }
       document.getElementById("manual-textarea").focus();
+    });
+    document.getElementById("manual-det-json").addEventListener("input", () => {
+      const hasJson = document.getElementById("manual-det-json").value.trim().length > 0;
+      if (hasJson) {
+        state.detPayloadOrigin = "user_manual";
+        state.detPayloadConsumed = false;
+      } else {
+        state.detPayloadOrigin = null;
+        state.detPayloadConsumed = false;
+      }
     });
     document.getElementById("btn-fill-det-sample").addEventListener("click", () => {
       document.getElementById("manual-det-json").value = JSON.stringify(
@@ -2858,9 +2943,11 @@
         null,
         2
       );
+      state.detPayloadOrigin = "user_manual";
+      state.detPayloadConsumed = false;
     });
     document.getElementById("btn-clear-det-json").addEventListener("click", () => {
-      document.getElementById("manual-det-json").value = "";
+      clearDeterministicPayloadEditor(false);
     });
 
     // 7. 右侧原文隐私视图切换与一键销毁隐私

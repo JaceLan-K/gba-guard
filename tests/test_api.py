@@ -815,3 +815,377 @@ def test_static_non_existent_asset_returns_404() -> None:
     resp = client.get("/static/does_not_exist_asset.js")
     assert resp.status_code == 404
 
+
+# ==================== T06 专项回归单测：跨案例切换与新上传文件状态清空隔离 ====================
+
+
+def test_t06_frontend_det_payload_state_cleared_on_case_switch_and_new_file_upload(
+    tmp_path: Path,
+) -> None:
+    """验证 T06 前端状态隔离：载入案例 A 后直接上传合同 B、切换演示卡片或清空文本时，绝不残留旧 deterministic_payload。"""
+    import shutil
+    import subprocess
+
+    html_text = client.get("/").text
+    js_code = client.get("/static/app.js").text
+
+    # 1. 静态门禁：确保状态清空与来源隔离钩子齐全
+    for required_guard in (
+        "clearDeterministicPayloadEditor",
+        "resetManualIntakeIsolation",
+        "loadedEditorCaseId",
+        "detPayloadOrigin",
+        "detPayloadConsumed",
+        "canAttachFreshManualDet",
+    ):
+        assert required_guard in js_code
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        return
+
+    # 2. 动态 DOM 执行验证（零网络纯内存桩驱动真实 index.html + app.js）
+    demo_cases_payload = client.get("/api/v1/demo-cases").json()
+    html_file = tmp_path / "index.html"
+    js_file = tmp_path / "app.js"
+    cases_file = tmp_path / "demo_cases.json"
+    runner_file = tmp_path / "t06_dom_harness.mjs"
+
+    html_file.write_text(html_text, encoding="utf-8")
+    js_file.write_text(js_code, encoding="utf-8")
+    cases_file.write_text(json.dumps(demo_cases_payload, ensure_ascii=False), encoding="utf-8")
+
+    runner_file.write_text(
+        """
+import fs from "node:fs";
+import vm from "node:vm";
+
+const [htmlPath, jsPath, casesPath] = process.argv.slice(2);
+const html = fs.readFileSync(htmlPath, "utf-8");
+const jsCode = fs.readFileSync(jsPath, "utf-8");
+const demoCasesData = JSON.parse(fs.readFileSync(casesPath, "utf-8"));
+
+class FakeClassList {
+  constructor(el) { this._el = el; }
+  _set() { return new Set((this._el.className || "").split(/\\s+/).filter(Boolean)); }
+  _sync(s) { this._el.className = Array.from(s).join(" "); }
+  add(...t) { const s = this._set(); t.forEach((x) => x && s.add(x)); this._sync(s); }
+  remove(...t) { const s = this._set(); t.forEach((x) => s.delete(x)); this._sync(s); }
+  contains(t) { return this._set().has(t); }
+  toggle(t, f) {
+    const s = this._set();
+    const on = f !== undefined ? Boolean(f) : !s.has(t);
+    if (on) s.add(t); else s.delete(t);
+    this._sync(s);
+    return on;
+  }
+}
+
+const idRegistry = new Map();
+class FakeNode {
+  constructor(tag) {
+    this.tagName = tag ? tag.toUpperCase() : "#NODE";
+    this.id = "";
+    this.className = "";
+    this.classList = new FakeClassList(this);
+    this.attributes = new Map();
+    this.dataset = {};
+    this.style = {};
+    this.children = [];
+    this.parentNode = null;
+    this.listeners = new Map();
+    this.hidden = false;
+    this.disabled = false;
+    this.open = false;
+    this.value = "";
+    this.files = [];
+    this._text = "";
+  }
+  get firstChild() { return this.children[0] || null; }
+  get textContent() {
+    if (this.tagName === "#TEXT") return this._text;
+    return this.children.length ? this.children.map((c) => c.textContent).join("") : this._text;
+  }
+  set textContent(v) { this.children = []; this._text = String(v ?? ""); }
+  setAttribute(k, v) {
+    const sv = String(v);
+    this.attributes.set(k, sv);
+    if (k === "id") { this.id = sv; idRegistry.set(sv, this); }
+    else if (k === "class") { this.className = sv; }
+    else if (k.startsWith("data-")) {
+      this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = sv;
+    }
+  }
+  getAttribute(k) {
+    if (k === "id") return this.id || null;
+    return this.attributes.has(k) ? this.attributes.get(k) : null;
+  }
+  appendChild(child) {
+    if (!child) return child;
+    if (child.tagName === "#FRAGMENT") {
+      for (const c of [...child.children]) this.appendChild(c);
+      child.children = [];
+      return child;
+    }
+    child.parentNode = this;
+    this.children.push(child);
+    if (child.id) idRegistry.set(child.id, child);
+    return child;
+  }
+  removeChild(child) {
+    const i = this.children.indexOf(child);
+    if (i >= 0) { this.children.splice(i, 1); child.parentNode = null; }
+    return child;
+  }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  dispatchEvent(ev) {
+    for (const fn of (this.listeners.get(ev.type) || [])) fn.call(this, ev);
+  }
+  click() { this.dispatchEvent({ type: "click", preventDefault() {}, stopPropagation() {} }); }
+  focus() {}
+  select() {}
+  scrollIntoView() {}
+  querySelectorAll(sel) {
+    const out = [];
+    const match = (n) => {
+      if (!n || n.tagName.startsWith("#")) return false;
+      if (sel.startsWith(".")) return n.classList.contains(sel.slice(1));
+      if (sel === "[data-i18n]") return n.attributes.has("data-i18n");
+      if (sel === "[data-i18n-placeholder]") return n.attributes.has("data-i18n-placeholder");
+      return n.tagName === sel.toUpperCase();
+    };
+    const walk = (n) => { for (const c of n.children) { if (match(c)) out.push(c); walk(c); } };
+    walk(this);
+    return out;
+  }
+}
+
+const rootEl = new FakeNode("html");
+const bodyEl = new FakeNode("body");
+rootEl.appendChild(bodyEl);
+for (const m of html.matchAll(/<([a-zA-Z0-9]+)\\s+([^>]*?)>/g)) {
+  const n = new FakeNode(m[1]);
+  for (const am of m[2].matchAll(/([a-zA-Z0-9_-]+)(?:="([^"]*)")?/g)) {
+    if (am[1] === "hidden") n.hidden = true;
+    else if (am[1] === "disabled") n.disabled = true;
+    else n.setAttribute(am[1], am[2] ?? "");
+  }
+  bodyEl.appendChild(n);
+}
+
+const reviewFileForms = [];
+async function mockFetch(path, options = {}) {
+  const p = String(path);
+  let bodyPayload = {};
+  if (p === "/api/v1/demo-cases") {
+    bodyPayload = demoCasesData;
+  } else if (p.startsWith("/api/v1/audit/verify")) {
+    bodyPayload = { valid: true, total_events: 3, head_hash: "abc", broken_seq: null };
+  } else if (p.startsWith("/api/v1/audit/events")) {
+    bodyPayload = { total: 0, events: [] };
+  } else if (p === "/api/v1/review-file" || p === "/api/v1/review") {
+    if (p === "/api/v1/review-file" && options.body instanceof FormData) {
+      const fields = {};
+      for (const [k, v] of options.body.entries()) {
+        fields[k] = typeof v === "string" ? v : v.name;
+      }
+      reviewFileForms.push(fields);
+    }
+    bodyPayload = {
+      session_id: "sess_test_001",
+      source_type: p === "/api/v1/review-file" ? "file" : "demo_case",
+      redacted_text: "Contract B HKD 500,000.00",
+      pii_summary: {},
+      total_redactions: 0,
+      unique_entities: 0,
+      injection_result: { blocked: false, risk_level: "none", hit_count: 0, findings: [] },
+      deterministic_results: [],
+      llm_skipped: false,
+      analysis_metadata: { mode: "fallback" },
+      review_report: {
+        risk_score: 0,
+        risk_level: "low",
+        requires_hitl: false,
+        hitl_reasons: [],
+        verified_findings: [],
+        filtered_hallucinations: [],
+        summary: "ok",
+      },
+      approval_ticket: null,
+      audit_events_count: 3,
+    };
+  }
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: () => "application/json" },
+    json: async () => bodyPayload,
+    text: async () => JSON.stringify(bodyPayload),
+  };
+}
+
+const timers = new Set();
+const fakeDoc = {
+  readyState: "complete",
+  title: "",
+  documentElement: rootEl,
+  body: bodyEl,
+  createElement: (t) => new FakeNode(t),
+  createTextNode: (txt) => { const n = new FakeNode("#TEXT"); n._text = String(txt ?? ""); return n; },
+  createDocumentFragment: () => new FakeNode("#FRAGMENT"),
+  getElementById: (id) => idRegistry.get(id) || new FakeNode("div"),
+  querySelectorAll: (s) => rootEl.querySelectorAll(s),
+  addEventListener() {},
+  execCommand: () => true,
+};
+const store = new Map();
+vm.runInContext(jsCode, vm.createContext({
+  window: {
+    isSecureContext: true,
+    setInterval: (fn, ms) => { const id = setInterval(fn, ms); timers.add(id); return id; },
+    clearInterval: (id) => { timers.delete(id); clearInterval(id); },
+    setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.add(id); return id; },
+    clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },
+    requestAnimationFrame: (fn) => fn(),
+    print() {},
+  },
+  document: fakeDoc,
+  localStorage: { getItem: (k) => store.get(k) || null, setItem: (k, v) => store.set(k, String(v)) },
+  navigator: { clipboard: { writeText: async () => {} } },
+  performance: { now: () => 0 },
+  fetch: mockFetch,
+  FormData,
+  File,
+  Blob,
+  URL,
+  URLSearchParams,
+  console,
+}));
+
+const tick = () => new Promise((r) => setTimeout(r, 20));
+await tick();
+
+const grid = fakeDoc.getElementById("demo-cases-grid");
+const cardA = grid.children.find((c) => c.getAttribute("data-case-id") === "hk_bank_onboarding");
+const cardB = grid.children.find((c) => c.getAttribute("data-case-id") === "cross_border_contract");
+const loadBtnA = cardA.querySelectorAll("button")[0];
+const fileInput = fakeDoc.getElementById("file-input");
+
+// (a) 核心 T06：载入案例 A -> 直接上传合同 B -> deterministic_payload 必须被清空且不随表单发送
+loadBtnA.click();
+const detBeforeUpload = fakeDoc.getElementById("manual-det-json").value;
+fileInput.files = [new File(["%PDF-1.4 mock B"], "contract_b_500k.pdf", { type: "application/pdf" })];
+fileInput.dispatchEvent({ type: "change" });
+await tick();
+const detAfterUpload = fakeDoc.getElementById("manual-det-json").value;
+const textAfterUpload = fakeDoc.getElementById("manual-textarea").value;
+const detailsOpenAfterUpload = fakeDoc.getElementById("det-payload-details").open;
+
+// (b) 切换演示卡片：载入案例 A -> 点击另一演示卡片运行 -> 编辑器与附加 JSON 同步清空
+loadBtnA.click();
+cardB.click();
+await tick();
+const detAfterCardSwitch = fakeDoc.getElementById("manual-det-json").value;
+
+// (c) 清空文本按钮：载入案例 A -> 点击清空文本 -> 案例 A 绑定的 JSON 同步清空
+loadBtnA.click();
+fakeDoc.getElementById("btn-clear-manual").click();
+const detAfterClearManual = fakeDoc.getElementById("manual-det-json").value;
+
+// (d) 空白编辑器主动填入示例 JSON：仅对紧随其后的第 1 次文件上传生效，第 2 次文件上传自动隔离不残留
+fakeDoc.getElementById("btn-fill-det-sample").click();
+fileInput.files = [new File(["%PDF-1.4 custom 1"], "custom_1.pdf", { type: "application/pdf" })];
+fileInput.dispatchEvent({ type: "change" });
+await tick();
+fileInput.files = [new File(["%PDF-1.4 custom 2"], "custom_2.pdf", { type: "application/pdf" })];
+fileInput.dispatchEvent({ type: "change" });
+await tick();
+
+for (const id of timers) { clearInterval(id); clearTimeout(id); }
+
+process.stdout.write(JSON.stringify({
+  detBeforeUploadNonEmpty: detBeforeUpload.includes("declared_total"),
+  detAfterUpload,
+  textAfterUpload,
+  detailsOpenAfterUpload,
+  detAfterCardSwitch,
+  detAfterClearManual,
+  reviewFileForms,
+}));
+""",
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        [node_bin, str(runner_file), str(html_file), str(js_file), str(cases_file)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    out = json.loads(proc.stdout)
+
+    assert out["detBeforeUploadNonEmpty"] is True
+    assert out["detAfterUpload"] == ""
+    assert out["textAfterUpload"] == ""
+    assert out["detailsOpenAfterUpload"] is False
+    assert out["detAfterCardSwitch"] == ""
+    assert out["detAfterClearManual"] == ""
+
+    # 第 1 次上传（T06 合同 B）：严禁携带案例 A 的 deterministic_payload
+    assert out["reviewFileForms"][0] == {"file": "contract_b_500k.pdf"}
+    # 空白编辑器下用户主动点击填入示例 JSON 后紧接的第 1 次上传允许携带，紧接的第 2 次上传自动清空不串台
+    assert "deterministic_payload" in out["reviewFileForms"][1]
+    assert out["reviewFileForms"][2] == {"file": "custom_2.pdf"}
+
+
+def test_t06_sequential_demo_review_then_file_upload_has_no_deterministic_leakage() -> None:
+    """验证后端连续会话隔离：先执行含金额差额的案例 A，再上传金额不同的空白参数 PDF 合同 B，deterministic_results 为空且审计链独立完整。"""
+    # 1. 先运行案例 A（hk_bank_onboarding：总额 1,000,000 vs 分项加总 950,000，触发 2 项确定性高危红线）
+    resp_a = client.post("/api/v1/review", json={"case_id": "hk_bank_onboarding"})
+    assert resp_a.status_code == 200
+    body_a = resp_a.json()
+    assert len(body_a["deterministic_results"]) == 2
+    assert body_a["review_report"]["risk_level"] == "high"
+    assert body_a["review_report"]["requires_hitl"] is True
+
+    # 2. 紧接着上传金额完全不同的虚构合规 PDF 合同 B（HKD 500,000 = 200,000 + 300,000，无 deterministic_payload）
+    contract_b_pdf = build_minimal_pdf(
+        [
+            "HK Local Cloud Maintenance Agreement (Fictional Test Sample B)",
+            "Total Fee: HKD 500,000.00 (Installment 1: HKD 200,000.00; Installment 2: HKD 300,000.00).",
+            "Penalty Cap: Liquidated damages capped at 5% of total fee (HKD 25,000.00).",
+            "Data Retention & Confidentiality: Retained locally in HK for 30 days then destroyed; strict NDA.",
+        ]
+    )
+    resp_b = client.post(
+        "/api/v1/review-file",
+        files={"file": ("contract_b_500k.pdf", contract_b_pdf, "application/pdf")},
+    )
+    assert resp_b.status_code == 200
+    body_b = resp_b.json()
+
+    assert body_b["session_id"] != body_a["session_id"]
+    assert body_b["source_type"] == "file"
+    assert body_b["deterministic_results"] == []
+    assert body_b["review_report"]["risk_score"] == 0
+    assert body_b["review_report"]["risk_level"] == "low"
+    assert body_b["review_report"]["requires_hitl"] is False
+    assert body_b["approval_ticket"] is None
+    assert body_b["audit_events_count"] == 3
+
+    events_b = client.get(
+        "/api/v1/audit/events",
+        params={"session_id": body_b["session_id"]},
+    ).json()["events"]
+    assert [e["event_type"] for e in events_b] == [
+        "injection_passed",
+        "pii_redacted",
+        "review_completed",
+    ]
+    assert client.get("/api/v1/audit/verify").json()["valid"] is True
+
+
