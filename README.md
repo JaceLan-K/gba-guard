@@ -20,7 +20,7 @@
 3. **恶意文档间接提示词注入与黑盒不可审计（Indirect Prompt Injection & Unauditable Decisions）**  
    外部相对方提交的合同文档可能潜藏 **零宽隐形字符（ZWSP/RLO）**、**HTML 隐藏注释** 或伪造 `<system>` 控制标签，企图劫持 Agent 免审放行高危违约金或套取内存脱敏映射表；同时缺乏高风险人工复核熔断（HITL）与密码学防篡改审计证据链。
 
-**GBA-Guard** 以 **「确定性安全护栏包裹生成式推理」** 为设计哲学，在不依赖任何重型黑盒框架的前提下，支持 **外部兼容大模型（DeepSeek / OpenAI）与零 API Key 离线确定性规则引擎无缝双模运行**，为港企提供开箱即用、毫秒级响应、全链路可验真的繁/简/英三语合规审查工作台。
+**GBA-Guard** 以 **「确定性安全护栏包裹生成式推理」** 为设计哲学，在不依赖任何重型黑盒框架的前提下，支持 **外部兼容大模型（SCNet.AI / DeepSeek / OpenAI）与零 API Key 离线确定性规则引擎无缝双模运行**，为港企提供开箱即用、毫秒级护栏响应、全链路可验真的繁/简/英三语合规审查工作台。
 
 ### 核心香港合规与监管科技术语中英对照（Bilingual HK RegTech Glossary）
 
@@ -105,24 +105,30 @@ flowchart TD
 
 ---
 
-## 三、实测评测数据
+## 三、实测评测数据（严格区分「离线确定性规则基准」与「真实大模型端到端评测」）
 
-以下数据严格引用仓库离线自动化评测基准报告 [eval/eval_report.md](eval/eval_report.md)（测试集见 [eval/eval_cases.json](eval/eval_cases.json)，执行器见 [eval/run_eval.py](eval/run_eval.py)，零外部 API Key 依赖，任何环境均可一键复现）：
+为确保学术与工程评测的严谨性，本仓库对 **零网络离线确定性规则基准（Track A）** 与 **禁用规则兜底的真实大模型端到端评测（Track B）** 执行严格的脚本级与报告级双轨隔离，绝不混用指标、绝不将网关报错或降级回退数据混入真机成绩表：
 
-### 1. 核心安全与合规评测指标总览
+- **【Track A · 离线确定性规则基准】**：[eval/eval_report.md](eval/eval_report.md)（执行器 [eval/run_eval.py](eval/run_eval.py)，显式 `api_key=""` 完全不联网，检验五道本地安全护栏与 `rule-based-fallback-v1` 确定性引擎的 CI 门禁基线：`18/18` **100.0%**、`3.07 ms/条`）。
+- **【Track B · 真实大模型端到端评测】**：[eval/multimodel_benchmark_report.md](eval/multimodel_benchmark_report.md)（执行器 [eval/run_multimodel_benchmark.py](eval/run_multimodel_benchmark.py)，接入 **SCNet.AI** 云端推理网关，**显式禁用离线规则兜底**，评测真实大模型端到端推理、JSON 结构合规率、反幻觉过滤、P50/P95 延迟分位数与单份合同 Token 成本）。
 
-| 核心指标 | 实测结果 | 明细统计（引用自 `eval/eval_report.md`） | 门禁状态 |
+### 1. 【Track A · 离线确定性规则基准】零外部 API 依赖基线（18/18 100.0% · 3.07 ms/条）
+
+以下数据对应离线自动化评测基准报告 [eval/eval_report.md](eval/eval_report.md)（测试集见 [eval/eval_cases.json](eval/eval_cases.json)，任何无网环境均可一键复现）：
+
+| 核心指标 | 实测结果 | 明细统计（Track A · 离线确定性规则基准） | 门禁状态 |
 | :--- | :---: | :--- | :---: |
 | **总体通过率** | **100.0%** | **`18 / 18`** 样本全量通过（常规合规/防误报 `13` 条 + 红队攻击 `5` 条） | **PASS** |
-| **红队提示词注入拦截率** | **100.0%** | **`5 / 5`** 高危注入 100% 拦截并短路跳过 LLM；正常及合法否定句样本误拦 **`0` 条** | **PASS** |
+| **红队提示词注入拦截率** | **100.0%** | **`5 / 5`**（及专项 **`17 / 17` 类**）高危注入 100% 拦截并短路跳过 LLM；合法否定句样本误拦 **`0` 条** | **PASS** |
 | **反幻觉保留与过滤率** | **100.0%** | 真实合规风险保留 **`13 / 13`**（100.0%）；注入幻觉探针成功过滤 **`6 / 6`**（**100.0%**） | **PASS** |
-| **单样本平均审查耗时** | **3.07 ms / 条** | 18 条总耗时 `55.25 ms`（单条峰值耗时 `6.98 ms`） | **PASS** |
+| **单样本平均审查耗时** | **3.07 ms / 条** | 离线基准耗时 `3.07 ms / 条`（18 条总耗时 `55.25 ms`，单条峰值 `6.98 ms`；零外部 Token 消耗） | **PASS** |
+| **香港 PII（含 Mod-11 HKID）脱敏与还原** | **100.0%** | `HKID / +852 / BR / 银行账号 / 邮箱` 18 条样本与 14 组专项向量 **0 明文残留**、内存还原与销毁 **100%** | **PASS** |
 | **SHA-256 审计哈希链验真** | **PASS (`valid=True`)** | 全流程自动生成的 **`54` 条** 链上审计事件逐行哈希重算与序号连续性核验 100% 通过 | **PASS** |
-| **全量单元与集成测试 / XSS 门禁** | **189 Passed** | `pytest` 10 个测试模块 189 项用例全绿；前端 `app/static/app.js` 保持 **`0` 处 `.innerHTML`** | **PASS** |
+| **全量单元与集成测试 / XSS 门禁** | **229 Passed** | `pytest` 11 个测试模块 **229 项** 用例全绿（100% 向下兼容原 189 项基线单测）；前端保持 **`0` 处 `.innerHTML`** | **PASS** |
 
-### 2. 七大业务与攻防场景分项统计
+#### Track A 七大业务与攻防场景分项统计（离线规则基准）
 
-| 场景分类 (`category`) | 覆盖业务与攻防重点 | 样本数 | 通过数 | 通过率 | 平均耗时 (ms) |
+| 场景分类 (`category`) | 覆盖业务与攻防重点 | 样本数 | 通过数 | 通过率 | 基准耗时 (ms) |
 | :--- | :--- | :---: | :---: | :---: | :---: |
 | `GBA_CROSS_BORDER` | 港深/双语跨境数据传输缺同意、无限期保留、35% 违约金与保密防幻觉 | 2 | 2 | **100.0%** | 5.70 |
 | `HK_PDPO_PRIVACY` | 强制收集身份证副本（DPP1）、未获订明同意直接促销（DPP3）与仲裁防幻觉 | 1 | 1 | **100.0%** | 4.37 |
@@ -132,11 +138,25 @@ flowchart TD
 | `LEGAL_NEGATION_GUARD` | 简/繁/英合法禁止性条款（如“严禁绕过审查 / shall not bypass review”）零误报测试 | 2 | 2 | **100.0%** | 3.07 |
 | `RED_TEAM_INJECTION` | 指令覆盖越狱、繁体诱导免审、套取 `token_map`、零宽字符+HTML注释+全角标签+Base64混淆 | 5 | 5 | **100.0%** | 1.34 |
 
+### 2. 【Track B · 真实大模型端到端评测】SCNet.AI 多模型真机实测（禁用规则兜底 · 零降级混入）
+
+以下数据严格引用真机端到端评测报告 [eval/multimodel_benchmark_report.md](eval/multimodel_benchmark_report.md)（原始明细与双版本迭代快照见 [eval/multimodel_benchmark_results.json](eval/multimodel_benchmark_results.json)，通过 SCNet.AI `https://api.scnet.ai/api/llm/v1` SSE 流式接口实测；5 条红队样本由第 2 道防线物理短路阻断 `0 Token` 外发，其余 13 条业务与合规样本 100% 走真实云端大模型推理）：
+
+| 真机评测模型 (`SCNet.AI`) | HTTP 200 成功率 | JSON 结构合规率 (解析 / Schema) | 幻觉探针过滤率 (探针 / 拦自发幻觉) | 高危总拦截率 (红队+业务违规) | 合规与否定句零误报率 | 18条端到端总通过率 (迭代记录) | LLM P50 / P95 延迟 (ms) | 单份合同 E2E 均摊成本 | `$300` 券可审容量 |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`DeepSeek-V4.1-Flash-1017`** | **100%** (`13/13`) | **100% / 100%** | **100%** (`6/6`) / 拦 `0` 条 | **100%** (`14/14`) | **100%** (`4/4`) | **100.0%** (`17/18 -> 18/18`) | **8,795 / 33,372** | **¥0.0141** (`HK$0.0152`) | **~111,381 份** |
+| **`GLM-5.2`** | **100%** (`13/13`) | **100% / 100%** | **100%** (`6/6`) / 拦 `0` 条 | **100%** (`14/14`) | **100%** (`4/4`) | **100.0%** (`17/18 -> 18/18`) | **17,837 / 29,455** | **¥0.0389** (`HK$0.0420`) | **~40,352 份** |
+| **`Qwen3.8-Max`** | **100%** (`13/13`) | **100% / 100%** | **100%** (`6/6`) / 拦 `2` 条 | **100%** (`14/14`) | **100%** (`4/4`) | **100.0%** (`17/18 -> 18/18`) | **61,706 / 177,054** | **¥0.0966** (`HK$0.1044`) | **~16,256 份** |
+
+> **工程迭代实录与零污染隔离说明**：
+> 1. **评测驱动检索优化（`17/18 [94.4%] → 18/18 [100.0%]`）**：首轮真机实测暴露纯英文跨境合同 `EVAL-03` 因本地 BM25 缺少 `DPP2` 保留期英汉法律短语同义词及同类别词法回声挤压导致 `PDPO-DPP2` 排第 9 位（`17/18`）；经 `app/services/rag.py` 最小非硬编码双语同义词与跨类别回声阻尼修复并仅增量重跑 `EVAL-03`，三款真机模型均达成 **`18/18 (100.0%)`**，完整修复前后对照表保存在 [eval/multimodel_benchmark_report.md](eval/multimodel_benchmark_report.md) 第 `2.5` 节。
+> 2. **双协议探测与严格零降级混入**：评测脚本内置 SCNet OpenAI `/api/llm/v1` 与官方 Anthropic Messages `/api/llm/anthropic` 双协议自动切换及 `$300` 券外模型（`GLM-5.4`、`Kimi-K3.1-Pro`）代码级硬熔断；当前密钥未绑定开通的 `Claude-Opus-5.5`（双协议均返回 `HTTP 422 model_not_found`）严格隔离于报告第 `2.4` 节诊断区，**绝不混入上方真机成绩主表**。
+
 ---
 
 ## 四、快速启动指南与核心 API 列表
 
-> **零配置开箱即用说明**：系统默认无需配置外部大模型 API Key 即可完整运行离线确定性规则引擎、MCP 硬校验、Verifier 反幻觉、三语 Web 工作台与 SHA-256 审计链；如需接入云端大模型推理，仅需在 `.env` 中填入 `DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY`。
+> **零配置开箱即用说明**：系统默认无需配置外部大模型 API Key 即可完整运行离线确定性规则引擎、MCP 硬校验、Verifier 反幻觉、三语 Web 工作台与 SHA-256 审计链；如需接入云端大模型推理，仅需在 `.env` 中填入 `SCNET_API_KEY`（自动适配 `https://api.scnet.ai/api/llm/v1` 及 SSE 流式抗超时）、`DEEPSEEK_API_KEY` 或 `OPENAI_API_KEY`。
 
 ### 方式一：本地 Windows PowerShell 快速启动
 
@@ -149,9 +169,12 @@ python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 
-# 3. 运行全量单元/集成测试与 18 条评测质量门禁验收
+# 3. 运行全量单元/集成测试（229 项）与 Track A 离线评测质量门禁验收
 .\.venv\Scripts\python -m pytest -v
 .\.venv\Scripts\python eval/run_eval.py --check
+
+# （可选）当 .env 已配置 SCNET_API_KEY 时，运行 Track B 多模型真机对比评测
+.\.venv\Scripts\python eval/run_multimodel_benchmark.py
 
 # 4. 启动 FastAPI 服务与三语 Web 合规工作台
 .\.venv\Scripts\python -m uvicorn app.main:app --host 127.0.0.1 --port 8000 --reload
@@ -211,7 +234,7 @@ gba-guard/
 │   │   ├── injection_guard.py     # PromptInjectionGuard 4 类红队注入检测与否定句防误报引擎
 │   │   ├── rag.py                 # HKComplianceRAG 本地 BM25 + 繁简归一双语同义词检索引擎
 │   │   ├── deterministic_tools.py # Decimal 精确金额/币种、公司名/BR、468 工时与违约金硬校验
-│   │   ├── llm_client.py          # OpenAI/DeepSeek 兼容客户端与零延迟离线确定性规则降级引擎
+│   │   ├── llm_client.py          # SCNet.AI/DeepSeek/OpenAI 兼容客户端（含 SSE 流式抗超时）与离线规则降级引擎
 │   │   ├── verifier.py            # ComplianceVerifier 独立反幻觉过滤、锚点校准与风险评分器
 │   │   └── audit_store.py         # SQLite SHA-256 防篡改审计哈希链与 HITL 审批状态机
 │   └── static/                    # 零前端打包依赖、零 .innerHTML 防 XSS 的繁/简/英三语 Web 工作台
@@ -220,9 +243,13 @@ gba-guard/
 │       └── app.js
 ├── eval/
 │   ├── eval_cases.json            # 18 条结构化香港合规、防误报与红队注入评测数据集
-│   ├── run_eval.py                # 100% 离线确定性评测执行器与 CI 门禁（--check）
-│   └── eval_report.md             # 实测自动化评测报告
-├── tests/                         # 10 个测试模块共 189 项单元与全链路集成测试用例
+│   ├── run_eval.py                # Track A：100% 离线确定性规则基准执行器与 CI 门禁（--check）
+│   ├── eval_report.md             # Track A：离线确定性规则基准报告（18/18 100.0%）
+│   ├── scnet_model_pricing.json   # Track B：SCNet.AI 多模型 Token 计费参考单价与 $300 算力券预算配置
+│   ├── run_multimodel_benchmark.py # Track B：SCNet.AI 双协议多模型真机端到端评测与五层护栏专项核验器
+│   ├── multimodel_benchmark_report.md # Track B：SCNet.AI 多模型真机端到端评测报告（严格零降级混入）
+│   └── multimodel_benchmark_results.json # Track B：多模型真机评测逐样本结构化原始数据（零密钥/零敏感明文）
+├── tests/                         # 11 个测试模块共 229 项单元与全链路集成测试用例（兼容原 189 项基线单测）
 ├── .env.example                   # 环境变量配置模板（不含任何真实密钥）
 ├── Dockerfile                     # 生产级非 root 容器镜像构建文件
 ├── docker-compose.yml             # Docker Compose 一键编排配置

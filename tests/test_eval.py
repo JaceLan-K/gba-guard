@@ -33,6 +33,7 @@ def test_full_18_cases_offline_evaluation_and_report_generation(
     """验证即使环境变量存在伪造 API Key，评测引擎仍 100% 离线跑通全部 18 条样本并生成完整报告。"""
     monkeypatch.setenv("DEEPSEEK_API_KEY", "sk-fake-deepseek-key-must-stay-offline")
     monkeypatch.setenv("OPENAI_API_KEY", "sk-fake-openai-key-must-stay-offline")
+    monkeypatch.setenv("SCNET_API_KEY", "sk-fake-scnet-key-must-stay-offline")
 
     cases = load_eval_cases(DEFAULT_CASES_PATH)
     assert len(cases) == 18

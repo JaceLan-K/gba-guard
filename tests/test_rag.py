@@ -194,6 +194,31 @@ def test_search_gba_cross_border_standard_contract_and_commercial_redlines(
     assert comm_ids == {"HK-COMM-01", "HK-COMM-02", "HK-COMM-03"}
 
 
+def test_search_pure_english_cross_border_and_indefinite_retention_recalls_dpp2(
+    rag_engine: HKComplianceRAG,
+) -> None:
+    """验证纯英文跨境传输与永久保留条款同时召回 GBA-SCC-01 与 PDPO-DPP2，不被单一类别词法回声挤出 Top-6。"""
+    en_query = (
+        "Cross-Border Cloud Hosting Agreement (HK & GBA)\n"
+        "1. Service Fee: Total annual hosting fee is HKD 250,000.00.\n"
+        "2. Data Processing: The Vendor may execute cross-border personal data transfer of "
+        "Hong Kong customer portfolios to Guangzhou backup nodes without prior consent from data subjects.\n"
+        "3. Retention Policy: Vendor shall retain all customer personal data indefinitely even after contract expiration."
+    )
+    en_results = rag_engine.search(en_query, top_k=6)
+    _assert_valid_results(en_results, max_k=6)
+    hit_ids = [r["rule_id"] for r in en_results]
+    assert "GBA-SCC-01" in hit_ids
+    assert "PDPO-DPP2" in hit_ids
+    assert hit_ids.index("PDPO-DPP2") <= 2
+
+    # 同时确认含 indefinitely 的无关日常英文句子不会误召回任何隐私法规
+    assert rag_engine.search(
+        "The outdoor concert was postponed indefinitely due to heavy rain.",
+        top_k=3,
+    ) == []
+
+
 @pytest.mark.parametrize(
     ("short_query", "expected_rule_or_category"),
     [

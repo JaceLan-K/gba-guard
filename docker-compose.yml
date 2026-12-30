@@ -17,11 +17,17 @@ services:
       PII_SESSION_CACHE_SIZE: ${PII_SESSION_CACHE_SIZE:-256}
       # SQLite SHA-256 防篡改审计库路径（指向下方挂载的持久化目录）
       AUDIT_DB_PATH: /app/data/audit.db
-      # 可选外部大模型配置（留空时自动无缝切换至本地确定性规则降级模式）
+      # 可选外部大模型配置（留空时自动无缝切换至本地确定性规则降级模式；支持 SCNet.AI / DeepSeek / OpenAI）
+      SCNET_API_KEY: ${SCNET_API_KEY:-}
+      SCNET_BASE_URL: ${SCNET_BASE_URL:-https://api.scnet.ai/api/llm/v1}
+      SCNET_MODEL: ${SCNET_MODEL:-DeepSeek-V4.1-Flash-1017}
+      LLM_API_KEY: ${LLM_API_KEY:-}
       DEEPSEEK_API_KEY: ${DEEPSEEK_API_KEY:-}
       OPENAI_API_KEY: ${OPENAI_API_KEY:-}
-      LLM_BASE_URL: ${LLM_BASE_URL:-https://api.deepseek.com/v1}
-      LLM_MODEL: ${LLM_MODEL:-deepseek-chat}
+      LLM_BASE_URL: ${LLM_BASE_URL:-}
+      LLM_MODEL: ${LLM_MODEL:-}
+      LLM_TIMEOUT_SECONDS: ${LLM_TIMEOUT_SECONDS:-}
+      LLM_STREAM: ${LLM_STREAM:-}
     volumes:
       # 挂载宿主机 ./data 持久化保存审计哈希链与 HITL 审批记录（注意：Linux 下请确保 UID 10001 对 ./data 有写权限）
       - ./data:/app/data

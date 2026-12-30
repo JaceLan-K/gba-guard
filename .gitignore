@@ -13,6 +13,7 @@ ENV/
 # 环境变量与本地密钥（严禁提交真实配置，保留 .env.example 模板）
 .env
 .env.local
+.env.*
 !.env.example
 
 # 本地运行时 SQLite 审计数据库与 WAL 临时文件

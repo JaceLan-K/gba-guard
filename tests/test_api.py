@@ -26,6 +26,8 @@ def isolate_llm_api_keys(monkeypatch: pytest.MonkeyPatch) -> Iterator[None]:
     """强制清理外部大模型 API Key 环境变量并绑定离线客户端，确保本地与 CI 绝不发起外网请求。"""
     monkeypatch.delenv("DEEPSEEK_API_KEY", raising=False)
     monkeypatch.delenv("OPENAI_API_KEY", raising=False)
+    monkeypatch.delenv("LLM_API_KEY", raising=False)
+    monkeypatch.delenv("SCNET_API_KEY", raising=False)
 
     prev_llm_client = app.state.llm_client
     app.state.llm_client = ComplianceLLMClient(api_key="", rag=app.state.rag)

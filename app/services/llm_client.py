@@ -33,8 +33,13 @@ FindingType = Literal["risky_clause", "missing_clause", "ambiguous_term"]
 
 DEFAULT_DEEPSEEK_BASE_URL = "https://api.deepseek.com/v1"
 DEFAULT_OPENAI_BASE_URL = "https://api.openai.com/v1"
+DEFAULT_SCNET_BASE_URL = "https://api.scnet.ai/api/llm/v1"
 DEFAULT_DEEPSEEK_MODEL = "deepseek-chat"
 DEFAULT_OPENAI_MODEL = "gpt-4o-mini"
+DEFAULT_SCNET_MODEL = "DeepSeek-V4.1-Flash-1017"
+DEFAULT_USER_AGENT = "GBA-Guard/0.1.0"
+_CLOSED_THINK_BLOCK_RE = re.compile(r"<think>[\s\S]*?</think>", re.IGNORECASE)
+_FENCED_JSON_BLOCK_RE = re.compile(r"```(?:json)?\s*([\s\S]*?)\s*```", re.IGNORECASE)
 
 # 面向真实 DeepSeek / OpenAI 推理的严格系统提示词（零误报 + 逐字 quote 锚定 + 同法规单卡合并）
 _COMPLIANCE_SYSTEM_PROMPT = (
@@ -251,13 +256,14 @@ class ComplianceLLMClient:
         api_key: str | None = None,
         base_url: str | None = None,
         model: str | None = None,
-        timeout_seconds: float = 15.0,
+        timeout_seconds: float | None = None,
+        stream: bool | None = None,
         max_retries: int = 2,
         backoff_base_seconds: float = 0.2,
         rag: HKComplianceRAG | None = None,
         sleep_fn: Callable[[float], None] = time.sleep,
     ) -> None:
-        if timeout_seconds <= 0:
+        if timeout_seconds is not None and timeout_seconds <= 0:
             raise LLMClientError("timeout_seconds 必须大于 0")
         if max_retries < 0 or max_retries > 5:
             raise LLMClientError("max_retries 必须在 0 到 5 之间")
@@ -266,31 +272,79 @@ class ComplianceLLMClient:
 
         deepseek_env_key = (os.getenv("DEEPSEEK_API_KEY") or "").strip()
         openai_env_key = (os.getenv("OPENAI_API_KEY") or "").strip()
+        llm_env_key = (os.getenv("LLM_API_KEY") or "").strip()
+        scnet_env_key = (os.getenv("SCNET_API_KEY") or "").strip()
 
         if api_key is None:
-            self._api_key = deepseek_env_key or openai_env_key
+            self._api_key = deepseek_env_key or openai_env_key or llm_env_key or scnet_env_key
         else:
             self._api_key = api_key.strip()
 
         using_openai_only = bool(not deepseek_env_key and openai_env_key and api_key is None)
+        using_scnet_only = bool(
+            not deepseek_env_key
+            and not openai_env_key
+            and not llm_env_key
+            and scnet_env_key
+            and api_key is None
+        )
 
         env_base_url = (os.getenv("LLM_BASE_URL") or "").strip()
+        scnet_base_url = (os.getenv("SCNET_BASE_URL") or "").strip()
         if base_url is not None and base_url.strip():
             self._base_url = base_url.strip()
+        elif using_scnet_only:
+            if env_base_url and env_base_url != DEFAULT_DEEPSEEK_BASE_URL:
+                self._base_url = env_base_url
+            else:
+                self._base_url = scnet_base_url or DEFAULT_SCNET_BASE_URL
         elif env_base_url:
             self._base_url = env_base_url
         else:
             self._base_url = DEFAULT_OPENAI_BASE_URL if using_openai_only else DEFAULT_DEEPSEEK_BASE_URL
 
+        is_scnet_endpoint = "scnet." in self._base_url.lower()
         env_model = (os.getenv("LLM_MODEL") or "").strip()
+        scnet_model = (os.getenv("SCNET_MODEL") or "").strip()
         if model is not None and model.strip():
             self._model = model.strip()
+        elif is_scnet_endpoint:
+            if env_model and env_model != DEFAULT_DEEPSEEK_MODEL:
+                self._model = env_model
+            else:
+                self._model = scnet_model or DEFAULT_SCNET_MODEL
         elif env_model:
             self._model = env_model
         else:
             self._model = DEFAULT_OPENAI_MODEL if using_openai_only else DEFAULT_DEEPSEEK_MODEL
 
-        self._timeout_seconds = float(timeout_seconds)
+        if timeout_seconds is not None:
+            resolved_timeout = float(timeout_seconds)
+        else:
+            raw_env_timeout = (os.getenv("LLM_TIMEOUT_SECONDS") or "").strip()
+            if raw_env_timeout:
+                try:
+                    resolved_timeout = float(raw_env_timeout)
+                except ValueError as exc:
+                    raise LLMClientError("LLM_TIMEOUT_SECONDS 必须为大于 0 的数字") from exc
+                if resolved_timeout <= 0:
+                    raise LLMClientError("timeout_seconds 必须大于 0")
+            else:
+                resolved_timeout = 120.0 if is_scnet_endpoint else 15.0
+
+        if stream is not None:
+            self._stream = bool(stream)
+        else:
+            raw_env_stream = (os.getenv("LLM_STREAM") or "").strip().lower()
+            if raw_env_stream in {"1", "true", "yes", "on"}:
+                self._stream = True
+            elif raw_env_stream in {"0", "false", "no", "off"}:
+                self._stream = False
+            else:
+                self._stream = bool(is_scnet_endpoint)
+
+        self._timeout_seconds = resolved_timeout
+        self._user_agent = (os.getenv("LLM_USER_AGENT") or "").strip() or DEFAULT_USER_AGENT
         self._max_retries = int(max_retries)
         self._backoff_base_seconds = float(backoff_base_seconds)
         self._rag = rag if rag is not None else HKComplianceRAG()
@@ -419,11 +473,75 @@ class ComplianceLLMClient:
     # ==================== 远程 OpenAI 兼容 Chat Completions 调用 ====================
 
     def _build_endpoint(self) -> str:
-        """规范化拼接 `/chat/completions` 接口地址。"""
+        """规范化拼接 `/chat/completions` 接口地址（兼容 SCNet.AI `/api/llm` 与 `/api/llm/v1`）。"""
         clean_base = self._base_url.rstrip("/")
         if clean_base.endswith("/chat/completions"):
             return clean_base
+        if clean_base.endswith("/api/llm"):
+            return f"{clean_base}/v1/chat/completions"
         return f"{clean_base}/chat/completions"
+
+    def _send_chat_completions_request(self, payload_dict: dict[str, Any]) -> str:
+        """发送单次 HTTP POST 请求至 OpenAI 兼容 Chat Completions 网关并返回原始 UTF-8 文本。"""
+        is_stream = bool(payload_dict.get("stream"))
+        payload_bytes = json.dumps(payload_dict, ensure_ascii=False).encode("utf-8")
+        request = urllib.request.Request(
+            url=self._build_endpoint(),
+            data=payload_bytes,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "text/event-stream, application/json" if is_stream else "application/json",
+                "Authorization": f"Bearer {self._api_key}",
+                "User-Agent": self._user_agent,
+            },
+            method="POST",
+        )
+        with urllib.request.urlopen(request, timeout=self._timeout_seconds) as response:
+            return response.read().decode("utf-8")
+
+    @staticmethod
+    def _decode_chat_envelope(raw_body: str) -> dict[str, Any]:
+        """兼容解析非流式 JSON 信封与 OpenAI SSE (`data: ...`) 流式响应（规避 SCNet phase:nonstream 408 网关超时）。"""
+        stripped = raw_body.lstrip()
+        if stripped.startswith("{"):
+            parsed_env = json.loads(stripped)
+            if not isinstance(parsed_env, dict):
+                raise ValueError("LLM 响应顶层不是 JSON 对象")
+            return parsed_env
+
+        content_parts: list[str] = []
+        saw_chunk = False
+        for line in raw_body.splitlines():
+            clean_line = line.strip()
+            if not clean_line.startswith("data:"):
+                continue
+            data_str = clean_line[5:].strip()
+            if not data_str or data_str == "[DONE]":
+                continue
+            chunk = json.loads(data_str)
+            if not isinstance(chunk, dict):
+                continue
+            saw_chunk = True
+            choices = chunk.get("choices")
+            if isinstance(choices, list) and choices and isinstance(choices[0], dict):
+                delta = choices[0].get("delta") or choices[0].get("message") or {}
+                if isinstance(delta, dict) and isinstance(delta.get("content"), str):
+                    content_parts.append(delta["content"])
+
+        if not saw_chunk:
+            raise ValueError("LLM SSE 流式响应缺少有效的 data: JSON 块")
+
+        return {
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": "".join(content_parts),
+                    },
+                }
+            ]
+        }
 
     def _call_remote_llm(
         self,
@@ -452,39 +570,60 @@ class ComplianceLLMClient:
             f"<contract_data>\n{redacted_text}\n</contract_data>"
         )
 
-        payload_bytes = json.dumps(
-            {
-                "model": self._model,
-                "temperature": 0.0,
-                "response_format": {"type": "json_object"},
-                "messages": [
-                    {"role": "system", "content": system_prompt},
-                    {"role": "user", "content": user_prompt},
-                ],
-            },
-            ensure_ascii=False,
-        ).encode("utf-8")
+        base_payload: dict[str, Any] = {
+            "model": self._model,
+            "temperature": 0.0,
+            "response_format": {"type": "json_object"},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+        }
+        if self._stream:
+            base_payload["stream"] = True
 
-        request = urllib.request.Request(
-            url=self._build_endpoint(),
-            data=payload_bytes,
-            headers={
-                "Content-Type": "application/json",
-                "Accept": "application/json",
-                "Authorization": f"Bearer {self._api_key}",
-            },
-            method="POST",
-        )
+        try:
+            raw_body = self._send_chat_completions_request(base_payload)
+        except urllib.error.HTTPError as exc:
+            if exc.code in {400, 422}:
+                err_body = ""
+                try:
+                    raw_err = exc.read()
+                    err_body = raw_err.decode("utf-8", errors="replace") if raw_err else ""
+                except Exception:
+                    err_body = ""
+                if "response_format" in err_body.lower() or "json_object" in err_body.lower():
+                    compat_payload = {k: v for k, v in base_payload.items() if k != "response_format"}
+                    raw_body = self._send_chat_completions_request(compat_payload)
+                else:
+                    raise
+            elif exc.code in {408, 504}:
+                # 针对 SCNet.AI 等网关对深度思考模型在 phase: nonstream 下的 120s 网关超时（HTTP 408 code 20105），自动切换 SSE 流式重试
+                stream_payload = {**base_payload, "stream": True}
+                raw_body = self._send_chat_completions_request(stream_payload)
+            else:
+                raise
 
-        with urllib.request.urlopen(request, timeout=self._timeout_seconds) as response:
-            raw_body = response.read().decode("utf-8")
-
-        envelope = json.loads(raw_body)
+        envelope = self._decode_chat_envelope(raw_body)
         choices = envelope.get("choices")
         if not isinstance(choices, list) or not choices:
             raise ValueError("LLM 响应缺少有效的 choices 列表")
 
-        content = choices[0].get("message", {}).get("content", "")
+        message = choices[0].get("message") or {}
+        if not isinstance(message, dict):
+            raise ValueError("LLM 响应 choices[0].message 格式非法")
+
+        raw_content = message.get("content", "")
+        if isinstance(raw_content, list):
+            text_parts = [
+                str(part.get("text", ""))
+                for part in raw_content
+                if isinstance(part, dict) and part.get("type") in (None, "text")
+            ]
+            content = "".join(text_parts)
+        else:
+            content = raw_content
+
         if not isinstance(content, str) or not content.strip():
             raise ValueError("LLM 响应 message.content 为空")
 
@@ -554,12 +693,18 @@ class ComplianceLLMClient:
 
     @staticmethod
     def _parse_llm_json_content(content: str) -> Any:
-        """剥离模型可能附带的 Markdown 代码块围栏并解析 JSON。"""
-        stripped = content.strip()
+        """剥离推理模型可能附带的闭合 `<think>...</think>` 思考块及 Markdown 代码块围栏后解析 JSON。"""
+        stripped = _CLOSED_THINK_BLOCK_RE.sub("", content).strip()
         if stripped.startswith("```"):
             stripped = re.sub(r"^```(?:json)?\s*", "", stripped, flags=re.IGNORECASE)
-            stripped = re.sub(r"\s*```$", "", stripped)
-        return json.loads(stripped)
+            stripped = re.sub(r"\s*```$", "", stripped).strip()
+        try:
+            return json.loads(stripped)
+        except json.JSONDecodeError:
+            fenced_match = _FENCED_JSON_BLOCK_RE.search(stripped)
+            if fenced_match:
+                return json.loads(fenced_match.group(1).strip())
+            raise
 
     # ==================== 离线确定性规则降级分析（Rule-Based Fallback） ====================
 

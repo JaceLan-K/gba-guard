@@ -807,3 +807,193 @@ def test_verifier_recalibrates_wrong_incoming_offsets_and_handles_empty_candidat
     assert 0 <= fixed_item["start"] < fixed_item["end"] <= len(contract)
     assert contract[fixed_item["start"] : fixed_item["end"]] == "客户个人资料将永久保留。"
 
+
+# ==================== 场景七：SCNet.AI OpenAI 兼容网关专项兼容性单测 ====================
+
+
+def test_llm_client_scnet_env_resolution_and_endpoint_normalization(
+    shared_rag: HKComplianceRAG,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """验证仅配置 SCNET_API_KEY 时自动对齐 SCNet 网关地址、默认模型与 45s 推理超时，且兼容 /api/llm 补全 /v1。"""
+    for env_key in (
+        "DEEPSEEK_API_KEY",
+        "OPENAI_API_KEY",
+        "LLM_API_KEY",
+        "SCNET_API_KEY",
+        "LLM_BASE_URL",
+        "SCNET_BASE_URL",
+        "LLM_MODEL",
+        "SCNET_MODEL",
+        "LLM_TIMEOUT_SECONDS",
+    ):
+        monkeypatch.delenv(env_key, raising=False)
+
+    # 模拟复制 .env.example 后仅填入 SCNET_API_KEY（保留了未改动的 deepseek 默认模板项）
+    monkeypatch.setenv("SCNET_API_KEY", "sk-scnet-unit-test-only")
+    monkeypatch.setenv("LLM_BASE_URL", "https://api.deepseek.com/v1")
+    monkeypatch.setenv("LLM_MODEL", "deepseek-chat")
+    monkeypatch.setenv("SCNET_BASE_URL", "https://api.scnet.ai/api/llm/v1/")
+
+    scnet_client = ComplianceLLMClient(rag=shared_rag)
+    assert scnet_client.has_api_key is True
+    assert scnet_client._build_endpoint() == "https://api.scnet.ai/api/llm/v1/chat/completions"
+    assert scnet_client._model == "DeepSeek-V4.1-Flash-1017"
+    assert scnet_client._timeout_seconds == 120.0
+
+    # 验证省略 /v1 的 SCNet 基础路径自动补齐 /v1/chat/completions
+    short_url_client = ComplianceLLMClient(
+        api_key="sk-scnet-unit-test-only",
+        base_url="https://api.scnet.ai/api/llm",
+        model="GLM-5.2",
+        rag=shared_rag,
+    )
+    assert short_url_client._build_endpoint() == "https://api.scnet.ai/api/llm/v1/chat/completions"
+    assert short_url_client._model == "GLM-5.2"
+
+
+def test_llm_client_scnet_think_tags_content_blocks_and_response_format_fallback(
+    shared_rag: HKComplianceRAG,
+) -> None:
+    """验证 SCNet 混合推理模型的 <think> 标签、分段 content 列表及 response_format 400 自动兼容降级请求。"""
+    client = ComplianceLLMClient(
+        api_key="sk-scnet-mock-key",
+        base_url="https://api.scnet.ai/api/llm/v1",
+        model="Qwen3.8-Max",
+        max_retries=0,
+        rag=shared_rag,
+    )
+    contract_text = "第一条 资料留存：所有客户个人资料将无限期保留，协议终止后不予删除。"
+    seen_payloads: list[dict[str, object]] = []
+
+    def _mock_scnet_compat(req: object, timeout: float = 120.0) -> MagicMock:
+        assert req.full_url == "https://api.scnet.ai/api/llm/v1/chat/completions"  # type: ignore[attr-defined]
+        assert req.get_header("User-agent") == "GBA-Guard/0.1.0"  # type: ignore[attr-defined]
+        assert timeout == 120.0
+        payload = json.loads(req.data.decode("utf-8"))  # type: ignore[attr-defined]
+        seen_payloads.append(payload)
+
+        # 第一次带 response_format 时模拟特定后端返回 HTTP 400 不支持 json_object
+        if "response_format" in payload:
+            err_fp = io.BytesIO(b'{"error":{"message":"response_format json_object is not supported"}}')
+            raise urllib.error.HTTPError(
+                url=req.full_url,  # type: ignore[attr-defined]
+                code=400,
+                msg="Bad Request",
+                hdrs=None,  # type: ignore[arg-type]
+                fp=err_fp,
+            )
+
+        # 第二次自动剥离 response_format 后返回含 thinking 块 + <think> 标签 + ```json 围栏的分段消息
+        finding_json = json.dumps(
+            {
+                "findings": [
+                    {
+                        "finding_type": "risky_clause",
+                        "title": "约定无限期保留个人资料违规",
+                        "severity": "medium",
+                        "rule_id": "PDPO-DPP2",
+                        "quote": "所有客户个人资料将无限期保留，协议终止后不予删除。",
+                        "description": "违反 DPP2 保留期限制。",
+                        "suggestion": "明确终止后三十日内安全销毁。",
+                    }
+                ]
+            },
+            ensure_ascii=False,
+        )
+        resp_envelope = {
+            "id": "chatcmpl-scnet-test",
+            "model": "Qwen3.8-Max",
+            "choices": [
+                {
+                    "index": 0,
+                    "message": {
+                        "role": "assistant",
+                        "content": [
+                            {"type": "thinking", "thinking": "先核对香港私隐条例第26条..."},
+                            {
+                                "type": "text",
+                                "text": f"<think>内部复核完成</think>\nHere is the JSON:\n```json\n{finding_json}\n```",
+                            },
+                        ],
+                    },
+                }
+            ],
+        }
+        cm = MagicMock()
+        cm.__enter__.return_value = io.BytesIO(
+            json.dumps(resp_envelope, ensure_ascii=False).encode("utf-8")
+        )
+        cm.__exit__.return_value = False
+        return cm
+
+    with patch("urllib.request.urlopen", side_effect=_mock_scnet_compat):
+        out = client.analyze(contract_text)
+
+    assert len(seen_payloads) == 2
+    assert "response_format" in seen_payloads[0]
+    assert "response_format" not in seen_payloads[1]
+    assert out["mode"] == "llm"
+    assert out["model"] == "Qwen3.8-Max"
+    assert len(out["candidate_findings"]) == 1
+    assert out["candidate_findings"][0]["rule_id"] == "PDPO-DPP2"
+    assert out["candidate_findings"][0]["start"] is not None
+
+
+def test_llm_client_scnet_sse_streaming_avoids_nonstream_408_timeout(
+    shared_rag: HKComplianceRAG,
+) -> None:
+    """验证 SCNet 网关默认启用 stream=True 并可完整重组 SSE data: 分块（彻底规避 phase:nonstream HTTP 408 超时）。"""
+    client = ComplianceLLMClient(
+        api_key="sk-scnet-sse-key",
+        base_url="https://api.scnet.ai/api/llm/v1",
+        model="Qwen3.8-Max",
+        max_retries=0,
+        rag=shared_rag,
+    )
+    assert client._stream is True
+
+    contract_text = "第一条 跨境同步：乙方可将香港客户个人资料同步至深圳服务器，无需征得同意。"
+    full_json = json.dumps(
+        {
+            "findings": [
+                {
+                    "finding_type": "risky_clause",
+                    "title": "跨境传输缺少单独同意",
+                    "severity": "high",
+                    "rule_id": "GBA-SCC-01",
+                    "quote": "乙方可将香港客户个人资料同步至深圳服务器，无需征得同意。",
+                    "description": "缺少单独同意。",
+                    "suggestion": "补充单独同意条款。",
+                }
+            ]
+        },
+        ensure_ascii=False,
+    )
+    sse_chunks = [
+        "data: " + json.dumps({"id": "c1", "choices": [{"index": 0, "delta": {"role": "assistant", "reasoning_content": "核对GBA-SCC-01..."}}]}, ensure_ascii=False) + "\n\n",
+        "data: " + json.dumps({"id": "c1", "choices": [{"index": 0, "delta": {"content": full_json[:20]}}]}, ensure_ascii=False) + "\n\n",
+        "data: " + json.dumps({"id": "c1", "choices": [{"index": 0, "delta": {"content": full_json[20:]}}]}, ensure_ascii=False) + "\n\n",
+        "data: [DONE]\n\n",
+    ]
+    raw_sse = "".join(sse_chunks).encode("utf-8")
+
+    def _mock_sse_urlopen(req: object, timeout: float = 120.0) -> MagicMock:
+        payload = json.loads(req.data.decode("utf-8"))  # type: ignore[attr-defined]
+        assert payload["stream"] is True
+        assert "text/event-stream" in (req.get_header("Accept") or "")  # type: ignore[attr-defined]
+        cm = MagicMock()
+        cm.__enter__.return_value = io.BytesIO(raw_sse)
+        cm.__exit__.return_value = False
+        return cm
+
+    with patch("urllib.request.urlopen", side_effect=_mock_sse_urlopen):
+        out = client.analyze(contract_text)
+
+    assert out["mode"] == "llm"
+    assert len(out["candidate_findings"]) == 1
+    assert out["candidate_findings"][0]["rule_id"] == "GBA-SCC-01"
+    assert out["candidate_findings"][0]["start"] is not None
+
+
+

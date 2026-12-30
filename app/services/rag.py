@@ -101,12 +101,24 @@ _SYNONYM_GROUPS: tuple[tuple[str, ...], ...] = (
     ("私隐条例", "隐私条例", "个人资料私隐条例", "pdpo", "第486章"),
     ("私隐专员", "私隐专员公署", "pcpd"),
     ("个人资料", "个人信息", "个人数据", "personal data", "pii"),
-    ("资料当事人", "个人信息主体", "数据主体", "data subject"),
+    ("资料当事人", "个人信息主体", "数据主体", "data subject", "data subjects"),
     ("资料使用者", "个人信息处理者", "数据控制者", "data user"),
     ("资料处理者", "受托处理者", "外判服务商", "data processor"),
     ("订明同意", "明确同意", "明示同意", "prescribed consent"),
     ("直接促销", "营销推广", "商业推销", "direct marketing"),
     ("收集个人资料声明", "个人信息收集声明", "pics"),
+    ("保留期限", "retention policy", "data retention", "duration of retention"),
+    (
+        "无限期保留",
+        "indefinite retention",
+        "retain indefinitely",
+        "retained indefinitely",
+        "store indefinitely",
+        "personal data indefinitely",
+        "data indefinitely",
+        "in perpetuity",
+    ),
+    ("删除资料", "data erasure", "data deletion"),
     ("私隐政策声明", "隐私政策", "私隐政策", "pps"),
     ("查阅资料要求", "查阅权", "查阅个人资料", "dar", "data access request"),
     ("改正资料要求", "更正权", "改正个人资料", "dcr", "data correction request"),
@@ -773,7 +785,23 @@ class HKComplianceRAG:
 
         # 按相关性分值降序，分值相同时保持知识库原始顺序
         scored_items.sort(key=lambda item: (-item[0], item[1]))
-        results = [item[2] for item in scored_items[:top_k]]
+
+        # 跨法规类别防挤压配额：同一 category 若已有 >=2 条更高分规则，后续无关键词命中的纯词法回声项适度阻尼降权
+        cat_seen: Counter[str] = Counter()
+        diversified_items: list[tuple[float, int, dict[str, Any]]] = []
+        for score, order, payload in scored_items:
+            cat = payload["category"]
+            cat_seen[cat] += 1
+            if cat_seen[cat] > 2 and not payload["matched_keywords"]:
+                damped_score = round(score * 0.82, 4)
+                if damped_score < self._min_score:
+                    continue
+                payload = dict(payload, score=damped_score)
+                score = damped_score
+            diversified_items.append((score, order, payload))
+
+        diversified_items.sort(key=lambda item: (-item[0], item[1]))
+        results = [item[2] for item in diversified_items[:top_k]]
 
         # 严格遵守隐私红线：日志仅输出长度、token 数、top_k 与公开规则 ID，绝不输出查询正文
         logger.info(

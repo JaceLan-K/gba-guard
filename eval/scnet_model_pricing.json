@@ -1,0 +1,42 @@
+{
+  "currency": "CNY",
+  "cny_to_hkd": 1.08,
+  "usd_to_cny": 7.25,
+  "voucher_budget_usd": 300.0,
+  "pricing_basis": "per_1m_tokens",
+  "pricing_note": "国家超算互联网（SCNet.AI MaaS）按量计费标准参考单价（单位：人民币 元 / 百万 Tokens；汇率折算参考 1 CNY = 1.08 HKD，1 USD = 7.25 CNY）。严禁调用 $300 算力券范围外的 GLM-5.4 或 Kimi-K3.1-Pro。",
+  "default_pricing": {
+    "input_cny_per_1m": 10.0,
+    "output_cny_per_1m": 30.0
+  },
+  "models": {
+    "DeepSeek-V4.1-Flash-1017": {
+      "vendor": "DeepSeek",
+      "protocol": "OpenAI Chat Completions (/api/llm/v1)",
+      "tier": "高吞吐轻量旗舰混合推理模型 (1M Context · $300 券内)",
+      "input_cny_per_1m": 2.0,
+      "output_cny_per_1m": 8.0
+    },
+    "GLM-5.2": {
+      "vendor": "Zhipu AI (Z.ai)",
+      "protocol": "OpenAI Chat Completions (/api/llm/v1)",
+      "tier": "新一代旗舰通用与法务推理模型 (1M Context · $300 券内)",
+      "input_cny_per_1m": 5.0,
+      "output_cny_per_1m": 20.0
+    },
+    "Qwen3.8-Max": {
+      "vendor": "Alibaba Qwen",
+      "protocol": "OpenAI Chat Completions (/api/llm/v1)",
+      "tier": "超大规模 MoE 深度推理旗舰模型 (1M Context · $300 券内)",
+      "input_cny_per_1m": 12.0,
+      "output_cny_per_1m": 36.0
+    },
+    "Claude-Opus-5.5": {
+      "vendor": "Anthropic",
+      "protocol": "SCNet Anthropic Messages (/api/llm/anthropic)",
+      "tier": "旗舰复杂法务推理模型 ($300 券内 · Anthropic Messages 协议)",
+      "input_cny_per_1m": 36.0,
+      "output_cny_per_1m": 180.0
+    }
+  }
+}
