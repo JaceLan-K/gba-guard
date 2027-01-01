@@ -400,13 +400,16 @@ def test_end_to_end_hitl_approval_audit_verify_and_pii_purge_closed_loop() -> No
     assert review_resp.status_code == 200
     review_data = review_resp.json()
     session_id = review_data["session_id"]
+    vault_token = review_data["vault_token"]
+    vault_headers = {"X-Vault-Token": vault_token}
     redacted_text = review_data["redacted_text"]
     ticket_id = review_data["approval_ticket"]["ticket_id"]
 
-    # 2. 销毁前：调用本地视图还原接口可 100% 无损恢复原始合同明文
+    # 2. 销毁前：携带合法 X-Vault-Token 调用本地视图还原接口可 100% 无损恢复原始合同明文
     restore_ok = client.post(
         f"/api/v1/sessions/{session_id}/restore",
         json={"redacted_text": redacted_text},
+        headers=vault_headers,
     )
     assert restore_ok.status_code == 200
     assert restore_ok.json()["restored_text"] == demo_case["text"]
@@ -437,7 +440,7 @@ def test_end_to_end_hitl_approval_audit_verify_and_pii_purge_closed_loop() -> No
     assert client.get("/api/v1/approvals", params={"status": "approved"}).json()["total"] == 1
 
     # 5. 一键销毁该会话驻留在内存中的敏感隐私映射表（写入 pii_purged 审计链事件）
-    purge_resp = client.delete(f"/api/v1/sessions/{session_id}/pii")
+    purge_resp = client.delete(f"/api/v1/sessions/{session_id}/pii", headers=vault_headers)
     assert purge_resp.status_code == 200
     purge_body = purge_resp.json()
     assert purge_body["session_id"] == session_id
@@ -445,7 +448,7 @@ def test_end_to_end_hitl_approval_audit_verify_and_pii_purge_closed_loop() -> No
     assert purge_body["purged_token_count"] == review_data["unique_entities"]
 
     # 验证重复调用销毁幂等安全（deleted=False, purged_token_count=0）
-    second_purge = client.delete(f"/api/v1/sessions/{session_id}/pii")
+    second_purge = client.delete(f"/api/v1/sessions/{session_id}/pii", headers=vault_headers)
     assert second_purge.status_code == 200
     assert second_purge.json()["deleted"] is False
     assert second_purge.json()["purged_token_count"] == 0
@@ -454,6 +457,7 @@ def test_end_to_end_hitl_approval_audit_verify_and_pii_purge_closed_loop() -> No
     restore_after_purge = client.post(
         f"/api/v1/sessions/{session_id}/restore",
         json={"redacted_text": redacted_text},
+        headers=vault_headers,
     )
     assert restore_after_purge.status_code == 404
     restore_err = restore_after_purge.json()
@@ -654,7 +658,10 @@ def test_approvals_audit_and_restore_error_boundaries() -> None:
 
     # 2. 创建真实工单后，测试非法决策枚举、空审批人以及结案后二次重复审批均返回 400
     review_resp = client.post("/api/v1/review", json={"case_id": "hk_bank_onboarding"})
-    ticket_id = review_resp.json()["approval_ticket"]["ticket_id"]
+    review_body = review_resp.json()
+    ticket_id = review_body["approval_ticket"]["ticket_id"]
+    valid_sid = review_body["session_id"]
+    valid_vault_headers = {"X-Vault-Token": review_body["vault_token"]}
 
     invalid_decision_resp = client.post(
         f"/api/v1/approvals/{ticket_id}/decision",
@@ -689,19 +696,29 @@ def test_approvals_audit_and_restore_error_boundaries() -> None:
     assert client.get("/api/v1/approvals", params={"status": "unknown_status"}).status_code == 400
     assert client.get("/api/v1/audit/events", params={"limit": 0}).status_code == 400
 
-    # 4. 还原不存在的会话返回 404，空 redacted_text 返回 400
+    # 4. 未授权或未知会话还原返回 403，合法 token 下空 redacted_text 返回 400、已销毁会话返回 404
     unknown_restore = client.post(
         "/api/v1/sessions/non_existent_session_999/restore",
         json={"redacted_text": "董事 [HKID_1]"},
+        headers=valid_vault_headers,
     )
-    assert unknown_restore.status_code == 404
-    assert "会话隐私数据已销毁，无法还原" in unknown_restore.json()["detail"]
+    assert unknown_restore.status_code == 403
 
     empty_restore = client.post(
-        "/api/v1/sessions/non_existent_session_999/restore",
+        f"/api/v1/sessions/{valid_sid}/restore",
         json={"redacted_text": "   "},
+        headers=valid_vault_headers,
     )
     assert empty_restore.status_code == 400
+
+    app.state.pii_vault.delete(valid_sid)
+    purged_restore = client.post(
+        f"/api/v1/sessions/{valid_sid}/restore",
+        json={"redacted_text": "董事 [HKID_1]"},
+        headers=valid_vault_headers,
+    )
+    assert purged_restore.status_code == 404
+    assert "会话隐私数据已销毁，无法还原" in purged_restore.json()["detail"]
 
 
 # ==================== Day 5 新增集成测试：三语左右分栏 Web 工作台首页与静态资源路由 ====================
@@ -1187,5 +1204,437 @@ def test_t06_sequential_demo_review_then_file_upload_has_no_deterministic_leakag
         "review_completed",
     ]
     assert client.get("/api/v1/audit/verify").json()["valid"] is True
+
+
+# ==================== PII 还原越权漏洞修复专项回归单测（X-Vault-Token + 审计 session_id 掩码） ====================
+
+
+def test_restore_without_vault_token_returns_403() -> None:
+    """回归测试 1：未携带 X-Vault-Token 请求头调用 restore（及 DELETE /pii）统一返回 403，严禁泄露任何明文。"""
+    review_resp = client.post("/api/v1/review", json={"case_id": "cross_border_contract"})
+    assert review_resp.status_code == 200
+    body = review_resp.json()
+    session_id = body["session_id"]
+    redacted_text = body["redacted_text"]
+
+    no_token_restore = client.post(
+        f"/api/v1/sessions/{session_id}/restore",
+        json={"redacted_text": redacted_text},
+    )
+    assert no_token_restore.status_code == 403
+    assert no_token_restore.json()["status"] == "error"
+    assert "A123456(3)" not in no_token_restore.text
+
+    no_token_purge = client.delete(f"/api/v1/sessions/{session_id}/pii")
+    assert no_token_purge.status_code == 403
+    assert no_token_purge.json()["status"] == "error"
+    assert app.state.pii_vault.has_session(session_id) is True
+
+
+def test_restore_with_wrong_or_cross_session_vault_token_returns_403() -> None:
+    """回归测试 2：携带错误 token、空白 token 或其他会话的 vault_token 越权调用 restore / pii 统一返回 403。"""
+    resp_a = client.post("/api/v1/review", json={"case_id": "cross_border_contract"})
+    resp_b = client.post("/api/v1/review", json={"case_id": "hk_bank_onboarding"})
+    assert resp_a.status_code == 200 and resp_b.status_code == 200
+
+    body_a = resp_a.json()
+    body_b = resp_b.json()
+    sid_a = body_a["session_id"]
+    redacted_a = body_a["redacted_text"]
+    token_b = body_b["vault_token"]
+    assert body_a["vault_token"] != token_b
+
+    for bad_token in (
+        "wrong-forged-vault-token-0000000000000000",
+        "",
+        "   ",
+        token_b,  # 跨会话 IDOR 越权尝试：拿会话 B 的合法 token 还原会话 A
+    ):
+        bad_restore = client.post(
+            f"/api/v1/sessions/{sid_a}/restore",
+            json={"redacted_text": redacted_a},
+            headers={"X-Vault-Token": bad_token},
+        )
+        assert bad_restore.status_code == 403
+        assert bad_restore.json()["status"] == "error"
+        assert "A123456(3)" not in bad_restore.text
+
+        bad_purge = client.delete(
+            f"/api/v1/sessions/{sid_a}/pii",
+            headers={"X-Vault-Token": bad_token},
+        )
+        assert bad_purge.status_code == 403
+        assert app.state.pii_vault.has_session(sid_a) is True
+
+
+def test_restore_with_valid_vault_token_succeeds_and_token_stays_in_memory_only(
+    isolated_app_state: AuditStore,
+    caplog: pytest.LogCaptureFixture,
+) -> None:
+    """回归测试 3：携带正确 X-Vault-Token 可正常无损还原，且 vault_token 仅驻留内存（不入 SQLite 审计表/工单表、不入日志）。"""
+    import sqlite3
+
+    caplog.set_level(logging.DEBUG)
+    demo_case = get_demo_case("cross_border_contract")
+
+    review_resp = client.post("/api/v1/review", json={"case_id": "cross_border_contract"})
+    assert review_resp.status_code == 200
+    body = review_resp.json()
+    session_id = body["session_id"]
+    vault_token = body["vault_token"]
+    assert isinstance(vault_token, str) and len(vault_token) >= 40
+
+    restore_resp = client.post(
+        f"/api/v1/sessions/{session_id}/restore",
+        json={"redacted_text": body["redacted_text"]},
+        headers={"X-Vault-Token": vault_token},
+    )
+    assert restore_resp.status_code == 200
+    assert restore_resp.json()["restored_text"] == demo_case["text"]
+
+    # 验证 vault_token 绝不写入运行日志与 SQLite 任何持久化表
+    assert vault_token not in caplog.text
+    with sqlite3.connect(isolated_app_state._db_path) as conn:
+        audit_dump = "\n".join(
+            str(col)
+            for row in conn.execute("SELECT * FROM audit_events").fetchall()
+            for col in row
+        )
+        ticket_dump = "\n".join(
+            str(col)
+            for row in conn.execute("SELECT * FROM approval_tickets").fetchall()
+            for col in row
+        )
+    assert vault_token not in audit_dump
+    assert vault_token not in ticket_dump
+
+
+def test_audit_events_masks_session_id_and_preserves_chain_verification() -> None:
+    """回归测试 4：/api/v1/audit/events 默认截断掩码 session_id（仅保留前 8 位如 dd4acaff...，不含完整 session_id），且验链 valid=True。"""
+    review_resp = client.post("/api/v1/review", json={"case_id": "cross_border_contract"})
+    assert review_resp.status_code == 200
+    body = review_resp.json()
+    full_session_id = body["session_id"]
+    vault_token = body["vault_token"]
+    assert len(full_session_id) == 32
+    expected_masked_sid = f"{full_session_id[:8]}..."
+
+    # 1. 全局审计事件列表：不得出现完整 session_id 或 vault_token
+    all_events_resp = client.get("/api/v1/audit/events")
+    assert all_events_resp.status_code == 200
+    assert full_session_id not in all_events_resp.text
+    assert vault_token not in all_events_resp.text
+    all_events = all_events_resp.json()["events"]
+    assert len(all_events) == 4
+    assert all(ev["session_id"] == expected_masked_sid for ev in all_events)
+
+    # 2. 按完整 session_id 过滤审计事件：查询仍精确命中，但响应体顶层与事件列表同样仅返回掩码后的前 8 位
+    filtered_resp = client.get("/api/v1/audit/events", params={"session_id": full_session_id})
+    assert filtered_resp.status_code == 200
+    assert full_session_id not in filtered_resp.text
+    filtered_json = filtered_resp.json()
+    assert filtered_json["session_id"] == expected_masked_sid
+    assert len(filtered_json["events"]) == 4
+    assert all(ev["session_id"] == expected_masked_sid for ev in filtered_json["events"])
+
+    # 3. 确认底层 SHA-256 哈希审计链完整性核验 valid=True 不受任何破坏
+    verify_resp = client.get("/api/v1/audit/verify")
+    assert verify_resp.status_code == 200
+    assert verify_resp.json()["valid"] is True
+    assert verify_resp.json()["total_events"] == 4
+
+
+def test_frontend_app_js_sends_x_vault_token_on_restore_and_purge(tmp_path: Path) -> None:
+    """回归测试 5：验证前端 app.js 在内存中保存 vault_token，调用还原与销毁接口时自动附带 X-Vault-Token，且兼容掩码审计链展示。"""
+    import shutil
+    import subprocess
+
+    html_text = client.get("/").text
+    js_code = client.get("/static/app.js").text
+    assert "X-Vault-Token" in js_code
+    assert "currentVaultToken" in js_code
+
+    node_bin = shutil.which("node")
+    if not node_bin:
+        return
+
+    html_file = tmp_path / "index.html"
+    js_file = tmp_path / "app.js"
+    runner_file = tmp_path / "vault_token_dom_harness.mjs"
+
+    html_file.write_text(html_text, encoding="utf-8")
+    js_file.write_text(js_code, encoding="utf-8")
+
+    runner_file.write_text(
+        """
+import fs from "node:fs";
+import vm from "node:vm";
+
+const [htmlPath, jsPath] = process.argv.slice(2);
+const html = fs.readFileSync(htmlPath, "utf-8");
+const jsCode = fs.readFileSync(jsPath, "utf-8");
+
+class FakeClassList {
+  constructor(el) { this._el = el; }
+  _set() { return new Set((this._el.className || "").split(/\\s+/).filter(Boolean)); }
+  _sync(s) { this._el.className = Array.from(s).join(" "); }
+  add(...t) { const s = this._set(); t.forEach((x) => x && s.add(x)); this._sync(s); }
+  remove(...t) { const s = this._set(); t.forEach((x) => s.delete(x)); this._sync(s); }
+  contains(t) { return this._set().has(t); }
+  toggle(t, f) {
+    const s = this._set();
+    const on = f !== undefined ? Boolean(f) : !s.has(t);
+    if (on) s.add(t); else s.delete(t);
+    this._sync(s);
+    return on;
+  }
+}
+
+const idRegistry = new Map();
+class FakeNode {
+  constructor(tag) {
+    this.tagName = tag ? tag.toUpperCase() : "#NODE";
+    this.id = "";
+    this.className = "";
+    this.classList = new FakeClassList(this);
+    this.attributes = new Map();
+    this.dataset = {};
+    this.style = {};
+    this.children = [];
+    this.parentNode = null;
+    this.listeners = new Map();
+    this.hidden = false;
+    this.disabled = false;
+    this.open = false;
+    this.value = "";
+    this.files = [];
+    this._text = "";
+  }
+  get firstChild() { return this.children[0] || null; }
+  get textContent() {
+    if (this.tagName === "#TEXT") return this._text;
+    return this.children.length ? this.children.map((c) => c.textContent).join("") : this._text;
+  }
+  set textContent(v) { this.children = []; this._text = String(v ?? ""); }
+  setAttribute(k, v) {
+    const sv = String(v);
+    this.attributes.set(k, sv);
+    if (k === "id") { this.id = sv; idRegistry.set(sv, this); }
+    else if (k === "class") { this.className = sv; }
+    else if (k.startsWith("data-")) {
+      this.dataset[k.slice(5).replace(/-([a-z])/g, (_, c) => c.toUpperCase())] = sv;
+    }
+  }
+  getAttribute(k) {
+    if (k === "id") return this.id || null;
+    return this.attributes.has(k) ? this.attributes.get(k) : null;
+  }
+  appendChild(child) {
+    if (!child) return child;
+    if (child.tagName === "#FRAGMENT") {
+      for (const c of [...child.children]) this.appendChild(c);
+      child.children = [];
+      return child;
+    }
+    child.parentNode = this;
+    this.children.push(child);
+    if (child.id) idRegistry.set(child.id, child);
+    return child;
+  }
+  removeChild(child) {
+    const i = this.children.indexOf(child);
+    if (i >= 0) { this.children.splice(i, 1); child.parentNode = null; }
+    return child;
+  }
+  addEventListener(type, fn) {
+    if (!this.listeners.has(type)) this.listeners.set(type, []);
+    this.listeners.get(type).push(fn);
+  }
+  dispatchEvent(ev) {
+    for (const fn of (this.listeners.get(ev.type) || [])) fn.call(this, ev);
+  }
+  click() { this.dispatchEvent({ type: "click", preventDefault() {}, stopPropagation() {} }); }
+  focus() {}
+  select() {}
+  scrollIntoView() {}
+  querySelectorAll(sel) {
+    const out = [];
+    const match = (n) => {
+      if (!n || n.tagName.startsWith("#")) return false;
+      if (sel.startsWith(".")) return n.classList.contains(sel.slice(1));
+      if (sel === "[data-i18n]") return n.attributes.has("data-i18n");
+      if (sel === "[data-i18n-placeholder]") return n.attributes.has("data-i18n-placeholder");
+      return n.tagName === sel.toUpperCase();
+    };
+    const walk = (n) => { for (const c of n.children) { if (match(c)) out.push(c); walk(c); } };
+    walk(this);
+    return out;
+  }
+}
+
+const rootEl = new FakeNode("html");
+const bodyEl = new FakeNode("body");
+rootEl.appendChild(bodyEl);
+for (const m of html.matchAll(/<([a-zA-Z0-9]+)\\s+([^>]*?)>/g)) {
+  const n = new FakeNode(m[1]);
+  for (const am of m[2].matchAll(/([a-zA-Z0-9_-]+)(?:="([^"]*)")?/g)) {
+    if (am[1] === "hidden") n.hidden = true;
+    else if (am[1] === "disabled") n.disabled = true;
+    else n.setAttribute(am[1], am[2] ?? "");
+  }
+  bodyEl.appendChild(n);
+}
+
+const fullSid = "dd4acaff112233445566778899aabbcc";
+const maskedSid = "dd4acaff...";
+const issuedToken = "tok_secret_urlsafe_32bytes_mock_value_998877";
+const capturedHeaders = {};
+
+async function mockFetch(path, options = {}) {
+  const p = String(path);
+  let bodyPayload = {};
+  if (p === "/api/v1/demo-cases") {
+    bodyPayload = { total: 0, cases: [] };
+  } else if (p.startsWith("/api/v1/audit/verify")) {
+    bodyPayload = { valid: true, total_events: 1, head_hash: "abcdef1234567890abcdef", broken_seq: null };
+  } else if (p.startsWith("/api/v1/audit/events")) {
+    bodyPayload = {
+      total: 1,
+      session_id: null,
+      events: [{
+        seq: 1,
+        timestamp: "2027-01-01T14:00:00Z",
+        session_id: maskedSid,
+        event_type: "review_completed",
+        summary: "ok",
+        prev_hash: "GENESIS",
+        event_hash: "abcdef1234567890abcdef",
+      }],
+    };
+  } else if (p === "/api/v1/review") {
+    bodyPayload = {
+      session_id: fullSid,
+      vault_token: issuedToken,
+      source_type: "text",
+      redacted_text: "Director [HKID_1]",
+      pii_summary: { HKID: 1 },
+      total_redactions: 1,
+      unique_entities: 1,
+      injection_result: { blocked: false, risk_level: "none", hit_count: 0, findings: [] },
+      deterministic_results: [],
+      llm_skipped: false,
+      analysis_metadata: { mode: "fallback" },
+      review_report: {
+        risk_score: 0,
+        risk_level: "low",
+        requires_hitl: false,
+        hitl_reasons: [],
+        verified_findings: [],
+        filtered_hallucinations: [],
+        summary: "ok",
+      },
+      approval_ticket: null,
+      audit_events_count: 1,
+    };
+  } else if (p === `/api/v1/sessions/${fullSid}/restore`) {
+    capturedHeaders.restore = options.headers || {};
+    bodyPayload = { session_id: fullSid, restored_text: "Director A123456(3)" };
+  } else if (p === `/api/v1/sessions/${fullSid}/pii`) {
+    capturedHeaders.purge = options.headers || {};
+    bodyPayload = { session_id: fullSid, deleted: true, purged_token_count: 1, audit_seq: 2 };
+  }
+  return {
+    ok: true,
+    status: 200,
+    headers: { get: () => "application/json" },
+    json: async () => bodyPayload,
+    text: async () => JSON.stringify(bodyPayload),
+  };
+}
+
+const timers = new Set();
+const fakeDoc = {
+  readyState: "complete",
+  title: "",
+  documentElement: rootEl,
+  body: bodyEl,
+  createElement: (t) => new FakeNode(t),
+  createTextNode: (txt) => { const n = new FakeNode("#TEXT"); n._text = String(txt ?? ""); return n; },
+  createDocumentFragment: () => new FakeNode("#FRAGMENT"),
+  getElementById: (id) => idRegistry.get(id) || new FakeNode("div"),
+  querySelectorAll: (s) => rootEl.querySelectorAll(s),
+  addEventListener() {},
+  execCommand: () => true,
+};
+const store = new Map();
+vm.runInContext(jsCode, vm.createContext({
+  window: {
+    isSecureContext: true,
+    setInterval: (fn, ms) => { const id = setInterval(fn, ms); timers.add(id); return id; },
+    clearInterval: (id) => { timers.delete(id); clearInterval(id); },
+    setTimeout: (fn, ms) => { const id = setTimeout(fn, ms); timers.add(id); return id; },
+    clearTimeout: (id) => { timers.delete(id); clearTimeout(id); },
+    requestAnimationFrame: (fn) => fn(),
+    print() {},
+  },
+  document: fakeDoc,
+  localStorage: { getItem: (k) => store.get(k) || null, setItem: (k, v) => store.set(k, String(v)) },
+  navigator: { clipboard: { writeText: async () => {} } },
+  performance: { now: () => 0 },
+  fetch: mockFetch,
+  FormData,
+  File,
+  Blob,
+  URL: { createObjectURL: () => "blob:mock", revokeObjectURL: () => {} },
+  URLSearchParams,
+  console,
+}));
+
+const tick = () => new Promise((r) => setTimeout(r, 20));
+await tick();
+
+fakeDoc.getElementById("manual-textarea").value = "Director A123456(3)";
+fakeDoc.getElementById("btn-submit-text").click();
+await tick();
+
+fakeDoc.getElementById("btn-view-restore").click();
+await tick();
+const restoredDisplay = fakeDoc.getElementById("contract-pre").textContent;
+
+fakeDoc.getElementById("btn-purge-pii").click();
+await tick();
+
+const auditTimelineText = fakeDoc.getElementById("audit-timeline-list").textContent;
+const localStorageDump = JSON.stringify(Array.from(store.entries()));
+
+for (const id of timers) { clearInterval(id); clearTimeout(id); }
+
+process.stdout.write(JSON.stringify({
+  restoreTokenHeader: capturedHeaders.restore ? capturedHeaders.restore["X-Vault-Token"] : null,
+  purgeTokenHeader: capturedHeaders.purge ? capturedHeaders.purge["X-Vault-Token"] : null,
+  restoredDisplay,
+  auditTimelineText,
+  tokenInLocalStorage: localStorageDump.includes(issuedToken),
+}));
+""",
+        encoding="utf-8",
+    )
+
+    proc = subprocess.run(
+        [node_bin, str(runner_file), str(html_file), str(js_file)],
+        capture_output=True,
+        text=True,
+        encoding="utf-8",
+        check=True,
+    )
+    out = json.loads(proc.stdout)
+
+    assert out["restoreTokenHeader"] == "tok_secret_urlsafe_32bytes_mock_value_998877"
+    assert out["purgeTokenHeader"] == "tok_secret_urlsafe_32bytes_mock_value_998877"
+    assert out["restoredDisplay"] == "Director A123456(3)"
+    assert "session=dd4acaff..." in out["auditTimelineText"]
+    assert "dd4acaff112233445566778899aabbcc" not in out["auditTimelineText"]
+    assert out["tokenInLocalStorage"] is False
+
 
 

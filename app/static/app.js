@@ -587,6 +587,7 @@
     detPayloadOrigin: null, // null | "demo" | "user_manual"
     detPayloadConsumed: false,
     currentReview: null,
+    currentVaultToken: null, // 仅驻留前端内存的当前会话授权凭证，绝不落盘或导出
     lastReviewedAt: null,
     isLoading: false,
     loadingStepIndex: 0,
@@ -662,6 +663,19 @@
     if (!hashStr) return "—";
     if (hashStr === "GENESIS" || hashStr.length <= 16) return hashStr;
     return `${hashStr.slice(0, 10)}…${hashStr.slice(-6)}`;
+  }
+
+  function matchesAuditSessionId(eventSessionId, fullSessionId) {
+    if (!eventSessionId || !fullSessionId) return false;
+    if (eventSessionId === fullSessionId) return true;
+    const fullStr = String(fullSessionId);
+    const maskedExpected =
+      fullStr.length <= 8
+        ? fullStr.length > 4
+          ? `${fullStr.slice(0, 4)}...`
+          : "..."
+        : `${fullStr.slice(0, 8)}...`;
+    return eventSessionId === maskedExpected;
   }
 
   async function copyToClipboard(text) {
@@ -762,8 +776,12 @@
       const detail =
         (payload && (payload.detail || payload.message)) ||
         `HTTP ${response.status} ${response.statusText}`;
-      const codeBadge = customErrorHandling.badge || `HTTP ${response.status}`;
-      const alertVariant = customErrorHandling.variant || "error";
+      const matchCustomStatus =
+        !customErrorHandling.onlyStatus || customErrorHandling.onlyStatus === response.status;
+      const codeBadge =
+        (matchCustomStatus && customErrorHandling.badge) || `HTTP ${response.status}`;
+      const alertVariant =
+        (matchCustomStatus && customErrorHandling.variant) || "error";
       showGlobalAlert(codeBadge, String(detail), alertVariant);
       showToast(`${codeBadge}: ${detail}`, alertVariant === "warning" ? "warning" : "error");
       const httpErr = new Error(String(detail));
@@ -1133,7 +1151,15 @@
 
   function applyReviewResponse(reviewData, knownRawText = null) {
     hideGlobalAlert();
+    const nextVaultToken =
+      reviewData && typeof reviewData.vault_token === "string" && reviewData.vault_token
+        ? reviewData.vault_token
+        : null;
+    if (reviewData && typeof reviewData === "object" && "vault_token" in reviewData) {
+      delete reviewData.vault_token;
+    }
     state.currentReview = reviewData;
+    state.currentVaultToken = nextVaultToken;
     state.lastReviewedAt = new Date().toISOString();
     state.knownRawText = knownRawText;
     state.restoredText = null;
@@ -1383,9 +1409,16 @@
   function resolveReviewTimestamp(rev) {
     let isoStr = state.lastReviewedAt;
     if (rev && rev.session_id && Array.isArray(state.auditEvents)) {
-      const sessionEv = state.auditEvents.find(
-        (ev) => ev.session_id === rev.session_id && ev.event_type === "review_completed" && ev.timestamp
-      ) || state.auditEvents.find((ev) => ev.session_id === rev.session_id && ev.timestamp);
+      const sessionEv =
+        state.auditEvents.find(
+          (ev) =>
+            matchesAuditSessionId(ev.session_id, rev.session_id) &&
+            ev.event_type === "review_completed" &&
+            ev.timestamp
+        ) ||
+        state.auditEvents.find(
+          (ev) => matchesAuditSessionId(ev.session_id, rev.session_id) && ev.timestamp
+        );
       if (sessionEv && sessionEv.timestamp) {
         isoStr = sessionEv.timestamp;
       }
@@ -1611,7 +1644,9 @@
     const orderedEvents = Array.isArray(state.auditEvents)
       ? [...state.auditEvents].sort((a, b) => Number(b.seq) - Number(a.seq))
       : [];
-    const latestSessionEv = orderedEvents.find((ev) => ev.session_id === rev.session_id);
+    const latestSessionEv = orderedEvents.find((ev) =>
+      matchesAuditSessionId(ev.session_id, rev.session_id)
+    );
     const headHash =
       (auditVerify && auditVerify.head_hash) ||
       (orderedEvents[0] && orderedEvents[0].event_hash) ||
@@ -2839,18 +2874,23 @@
   async function switchToRestoredView() {
     if (!state.currentReview) return;
     const sessionId = state.currentReview.session_id;
+    const headers = { "Content-Type": "application/json" };
+    if (state.currentVaultToken) {
+      headers["X-Vault-Token"] = state.currentVaultToken;
+    }
 
     try {
       const res = await apiRequest(
         `/api/v1/sessions/${encodeURIComponent(sessionId)}/restore`,
         {
           method: "POST",
-          headers: { "Content-Type": "application/json" },
+          headers,
           body: JSON.stringify({
             redacted_text: state.currentReview.redacted_text,
           }),
         },
         {
+          onlyStatus: 404,
           badge: `404 · ${t("purgeProtected404Title")}`,
           variant: "warning",
         }
@@ -2874,11 +2914,15 @@
   async function purgeCurrentSessionPii() {
     if (!state.currentReview) return;
     const sessionId = state.currentReview.session_id;
+    const headers = {};
+    if (state.currentVaultToken) {
+      headers["X-Vault-Token"] = state.currentVaultToken;
+    }
 
     try {
       const res = await apiRequest(
         `/api/v1/sessions/${encodeURIComponent(sessionId)}/pii`,
-        { method: "DELETE" }
+        { method: "DELETE", headers }
       );
       state.restoredText = null;
       state.viewMode = "redacted";
@@ -3010,7 +3054,13 @@
       });
 
       const tsShort = ev.timestamp ? ev.timestamp.replace("T", " ").slice(0, 19) + " UTC" : "";
-      const sessShort = ev.session_id ? ev.session_id.slice(0, 10) : "";
+      const rawSid = String(ev.session_id || "");
+      const sessDisplay =
+        rawSid.endsWith("...") || rawSid.endsWith("…")
+          ? rawSid
+          : rawSid.length > 8
+            ? `${rawSid.slice(0, 8)}...`
+            : rawSid;
 
       listBox.appendChild(
         el("div", { className: "audit-event-row" }, [
@@ -3020,7 +3070,7 @@
             el("div", { className: "audit-summary-text", text: ev.summary || "" }),
             el("div", {
               className: "audit-meta-sub",
-              text: `${tsShort} · session=${sessShort}…`,
+              text: `${tsShort} · session=${sessDisplay}`,
             }),
           ]),
           el("div", { className: "audit-hashes-col" }, [

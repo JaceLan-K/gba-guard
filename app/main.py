@@ -9,7 +9,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from dotenv import load_dotenv
-from fastapi import FastAPI, File, Form, Query, Request, UploadFile
+from fastapi import Body, FastAPI, File, Form, Header, Query, Request, UploadFile
 from fastapi.exceptions import RequestValidationError
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import FileResponse, JSONResponse
@@ -122,6 +122,10 @@ class IngestPreviewResponse(BaseModel):
     """文档解析与本地可逆脱敏预览响应模型（严格保持 Day 1 向后兼容，绝不含原始敏感明文映射表）。"""
 
     session_id: str = Field(..., description="内存态脱敏会话 ID，用于后续在内存中按映射表还原原文")
+    vault_token: str = Field(
+        ...,
+        description="仅驻留内存的会话级还原/销毁授权凭证（通过 X-Vault-Token 请求头校验，绝不落盘或入审计表）",
+    )
     source_type: Literal["file", "text"] = Field(..., description="输入来源：file 或 text")
     filename: str | None = Field(default=None, description="上传文件名（已做安全脱敏处理）")
     original_length: int = Field(..., description="原始提取文本字符数")
@@ -150,6 +154,10 @@ class ReviewResponse(BaseModel):
     """统一的全链路合规审查结构化响应报告（零原始 PII 明文外泄）。"""
 
     session_id: str = Field(..., description="内存态脱敏会话 ID（支持后续本地视图还原或一键彻底销毁）")
+    vault_token: str = Field(
+        ...,
+        description="仅驻留内存的会话级还原/销毁授权凭证（通过 X-Vault-Token 请求头校验，绝不落盘或入审计表）",
+    )
     source_type: Literal["text", "demo_case", "file"] = Field(..., description="审查输入来源类型")
     case_id: str | None = Field(default=None, description="命中的演示样例 ID（非演示样例时为 None）")
     filename: str | None = Field(default=None, description="安全脱敏后的文件名（纯文本审查时为 None）")
@@ -197,6 +205,17 @@ def _bad_request_response(detail: str) -> JSONResponse:
     """构造统一的 400 可读 JSON 错误响应。"""
     return JSONResponse(
         status_code=400,
+        content={
+            "status": "error",
+            "detail": detail,
+        },
+    )
+
+
+def _forbidden_response(detail: str) -> JSONResponse:
+    """构造统一的 403 可读 JSON 错误响应。"""
+    return JSONResponse(
+        status_code=403,
         content={
             "status": "error",
             "detail": detail,
@@ -363,8 +382,8 @@ def _run_compliance_review_pipeline(
                 pii_guard=guard,
             )
 
-    # 将 token_map 存入纯内存仓库获取全局唯一 session_id，供本会话全部审计事件统一关联
-    session_id = vault.save(token_map)
+    # 将 token_map 存入纯内存仓库获取全局唯一 session_id 与内存态 vault_token（vault_token 绝不落盘或入审计表）
+    session_id, vault_token = vault.save_with_token(token_map)
     total_redactions = sum(pii_summary.values())
     unique_entities = len(token_map)
     events_written = 0
@@ -517,6 +536,7 @@ def _run_compliance_review_pipeline(
 
     return ReviewResponse(
         session_id=session_id,
+        vault_token=vault_token,
         source_type=source_type,
         case_id=case_id,
         filename=safe_filename,
@@ -602,7 +622,7 @@ async def ingest_preview(
         extracted_text = (text or "").strip()
 
     redacted_text, token_map, summary = guard.redact(extracted_text)
-    session_id = vault.save(token_map)
+    session_id, vault_token = vault.save_with_token(token_map)
     total_redactions = sum(summary.values())
     unique_entities = len(token_map)
 
@@ -616,6 +636,7 @@ async def ingest_preview(
 
     return IngestPreviewResponse(
         session_id=session_id,
+        vault_token=vault_token,
         source_type=source_type,
         filename=safe_filename,
         original_length=len(extracted_text),
@@ -767,19 +788,31 @@ async def review_file(
 # ==================== Day 4 新增接口 3：SHA-256 审计哈希链查询与验链 ====================
 
 
+def _mask_session_id(session_id: str) -> str:
+    """对审计接口对外返回的 session_id 做截断掩码（仅保留前 8 位，如 'dd4acaff...'），防止暴露完整会话 ID。"""
+    clean = session_id.strip()
+    if len(clean) <= 8:
+        return f"{clean[:4]}..." if len(clean) > 4 else "..."
+    return f"{clean[:8]}..."
+
+
 @app.get("/api/v1/audit/events", tags=["Audit Chain"])
 async def list_audit_events(
     session_id: str | None = Query(default=None, description="可选，按会话 ID 过滤审计事件"),
     limit: int = Query(default=100, description="返回最大事件条数（正整数，默认 100）"),
 ) -> dict[str, Any]:
-    """按链序号升序查询 SQLite 审计事件流（支持按 `session_id` 精确过滤）。"""
+    """按链序号升序查询 SQLite 审计事件流（支持按 `session_id` 精确过滤，默认掩码隐藏完整 `session_id`）。"""
     store = _get_audit_store()
     events = store.list_events(session_id=session_id, limit=limit)
+    masked_events = [
+        {**ev, "session_id": _mask_session_id(str(ev["session_id"]))}
+        for ev in events
+    ]
     return {
-        "total": len(events),
-        "session_id": session_id.strip() if session_id else None,
+        "total": len(masked_events),
+        "session_id": _mask_session_id(session_id) if (session_id and session_id.strip()) else None,
         "limit": limit,
-        "events": events,
+        "events": masked_events,
     }
 
 
@@ -829,10 +862,21 @@ async def decide_approval_ticket(
 # ==================== Day 4 新增接口 5 & 6：会话隐私一键销毁与按需本地还原 ====================
 
 
-@app.delete("/api/v1/sessions/{session_id}/pii", tags=["Session Privacy"])
-async def purge_session_pii(session_id: str) -> dict[str, Any]:
+@app.delete("/api/v1/sessions/{session_id}/pii", response_model=None, tags=["Session Privacy"])
+async def purge_session_pii(
+    session_id: str,
+    x_vault_token: str | None = Header(
+        default=None,
+        alias="X-Vault-Token",
+        description="创建会话时生成的内存态授权凭证",
+    ),
+) -> dict[str, Any] | JSONResponse:
     """一键彻底销毁指定会话驻留在内存中的敏感信息脱敏映射表，并向审计链追加 `pii_purged` 事件。"""
     vault = _get_pii_vault()
+    if not vault.verify_vault_token(session_id, x_vault_token):
+        logger.warning("拒绝未授权的会话隐私销毁请求")
+        return _forbidden_response("缺少或无效的 X-Vault-Token 授权凭证，拒绝销毁该会话隐私数据")
+
     store = _get_audit_store()
 
     purge_res = vault.delete(session_id)
@@ -872,16 +916,25 @@ async def purge_session_pii(session_id: str) -> dict[str, Any]:
 @app.post("/api/v1/sessions/{session_id}/restore", response_model=None, tags=["Session Privacy"])
 async def restore_session_pii(
     session_id: str,
-    payload: SessionRestoreRequest,
+    payload: SessionRestoreRequest | None = Body(default=None),
+    x_vault_token: str | None = Header(
+        default=None,
+        alias="X-Vault-Token",
+        description="创建会话时生成的内存态授权凭证",
+    ),
 ) -> dict[str, Any] | JSONResponse:
-    """供前端本地授权视图按需将脱敏文本还原为明文；若会话已销毁或不存在则返回 404 JSON。"""
+    """供前端本地授权视图按需将脱敏文本还原为明文；缺失或错误 X-Vault-Token 统一返回 403，已销毁则返回 404 JSON。"""
+    vault = _get_pii_vault()
+    if not vault.verify_vault_token(session_id, x_vault_token):
+        logger.warning("拒绝未授权的会话隐私还原请求")
+        return _forbidden_response("缺少或无效的 X-Vault-Token 授权凭证，拒绝还原该会话隐私数据")
+
     if not session_id or not session_id.strip():
         return _bad_request_response("session_id 不能为空")
-    if payload.redacted_text is None or not payload.redacted_text.strip():
+    if payload is None or payload.redacted_text is None or not payload.redacted_text.strip():
         return _bad_request_response("待还原文本 'redacted_text' 不能为空")
 
     clean_id = session_id.strip()
-    vault = _get_pii_vault()
     token_map = vault.get(clean_id)
     if token_map is None:
         return _not_found_response("会话隐私数据已销毁，无法还原")

@@ -14,8 +14,10 @@ from __future__ import annotations
 
 from collections import OrderedDict
 from dataclasses import dataclass
+import hmac
 import logging
 import re
+import secrets
 import threading
 from typing import Any
 import uuid
@@ -388,7 +390,9 @@ class InMemoryPIIVault:
 
     def __init__(self, max_sessions: int = 256) -> None:
         self._max_sessions = max(1, max_sessions)
+        self._max_token_records = max(self._max_sessions * 4, 1024)
         self._store: OrderedDict[str, dict[str, str]] = OrderedDict()
+        self._tokens: OrderedDict[str, str] = OrderedDict()
         self._lock = threading.Lock()
 
     @staticmethod
@@ -399,23 +403,54 @@ class InMemoryPIIVault:
             raise PIIGuardError("session_id 不能为空")
         return session_id.strip()
 
-    def save(self, token_map: dict[str, str]) -> str:
-        """将单次请求的 `token_map` 存入内存并返回 `session_id`。"""
+    def save_with_token(self, token_map: dict[str, str]) -> tuple[str, str]:
+        """将单次请求的 `token_map` 存入内存，生成随机 `vault_token` 绑定到 `session_id`（仅存内存，不落盘），返回 `(session_id, vault_token)`。"""
         session_id = uuid.uuid4().hex
+        vault_token = secrets.token_urlsafe(32)
         with self._lock:
             self._store[session_id] = dict(token_map)
             self._store.move_to_end(session_id)
+            self._tokens[session_id] = vault_token
+            self._tokens.move_to_end(session_id)
             while len(self._store) > self._max_sessions:
                 evicted_id, evicted_map = self._store.popitem(last=False)
                 evicted_map.clear()
                 logger.debug("PII 内存会话已触发容量淘汰 session_id=%s", evicted_id)
+            while len(self._tokens) > self._max_token_records:
+                self._tokens.popitem(last=False)
 
         logger.info(
             "PII 映射表已存入内存 session_id=%s unique_entities=%d",
             session_id,
             len(token_map),
         )
+        return session_id, vault_token
+
+    def save(self, token_map: dict[str, str]) -> str:
+        """将单次请求的 `token_map` 存入内存并返回 `session_id`（内部同步生成并绑定内存态 `vault_token`）。"""
+        session_id, _ = self.save_with_token(token_map)
         return session_id
+
+    def verify_vault_token(self, session_id: str, candidate_token: str | None) -> bool:
+        """使用 `hmac.compare_digest` 常量时间校验 `X-Vault-Token` 是否与该 `session_id` 匹配。"""
+        if not isinstance(session_id, str) or not session_id.strip():
+            return False
+        if candidate_token is None or not isinstance(candidate_token, str) or not candidate_token:
+            return False
+
+        clean_id = session_id.strip()
+        with self._lock:
+            expected = self._tokens.get(clean_id)
+            if expected is not None:
+                self._tokens.move_to_end(clean_id)
+
+        if expected is None:
+            hmac.compare_digest(candidate_token.encode("utf-8"), b"\x00" * 43)
+            return False
+        return hmac.compare_digest(
+            candidate_token.encode("utf-8"),
+            expected.encode("utf-8"),
+        )
 
     def get(self, session_id: str) -> dict[str, str] | None:
         """按 `session_id` 线程安全地读取映射表快照；若会话不存在或已销毁则返回 `None`。"""
