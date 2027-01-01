@@ -49,7 +49,7 @@ flowchart TD
     subgraph L1["第 1 道防线：文档解析与本地纯内存 PII 脱敏 (parser.py + pii_guard.py)"]
         Parse["多编码安全解析器 (UTF-8 / GB18030 / PDF / DOCX 段落与表格)"]
         PII["HongKongPIIGuard 本地零外发识别 5 类香港敏感实体 (HKID / +852电话 / BR / 银行账号 / 邮箱)"]
-        Vault["InMemoryPIIVault 纯内存会话映射仓库 (绝不落盘 · 支持授权瞬时还原与一键物理销毁)"]
+        Vault["InMemoryPIIVault 纯内存会话映射仓库 (绝不落盘 · X-Vault-Token 会话鉴权还原与一键物理销毁)"]
         Parse --> PII --> Vault
     end
 
@@ -75,9 +75,9 @@ flowchart TD
 
     subgraph L5["第 5 道防线：HITL 人工审批 + SHA-256 防篡改审计链 (audit_store.py)"]
         HITL{"高风险 / 注入拦截 / MCP未通过? (requires_hitl == True)"}
-        Ticket["自动生成 pending 人工审批熔断工单 (批准放行 approved / 驳回退修 rejected)"]
+        Ticket["自动生成 pending 人工审批熔断工单 (单机模拟审批流 · 生产须接入企业 SSO / RBAC)"]
         AutoPass["低风险合规自动放行 (Straight-Through Processing)"]
-        Audit["SQLite SHA-256 防篡改审计哈希链 (GENESIS 创世链 · 全程零敏感明文落盘 · 支持逐行重算验链)"]
+        Audit["SQLite SHA-256 防篡改审计哈希链 (GENESIS 创世链 · 可检测中间删行与内容篡改)"]
         HITL -->|"是"| Ticket --> Audit
         HITL -->|"否"| AutoPass --> Audit
     end
@@ -97,11 +97,11 @@ flowchart TD
 
 ### 五道安全防线核心工程亮点
 
-- **防线 ① 文档解析与本地纯内存 PII 可逆脱敏（`app/services/parser.py` & `pii_guard.py`）**：原生兼容 `.pdf`、`.docx`（段落+表格保序提取）与 `.txt`（`UTF-8` / `UTF-8-SIG` / `GB18030` 繁简混排），对上传文件名同步执行脱敏保护；支持带 Mod-11 校验位的香港身份证号、`+852` 电话、16/11/8 位商业登记证号、汇丰/恒生/中银分段银行账号与电子邮箱的同文档一致性替换，映射字典仅存 `InMemoryPIIVault` 内存，绝不写入磁盘或日志。
+- **防线 ① 文档解析与本地纯内存 PII 可逆脱敏（`app/services/parser.py` & `pii_guard.py`）**：原生兼容 `.pdf`、`.docx`（段落+表格保序提取）与 `.txt`（`UTF-8` / `UTF-8-SIG` / `GB18030` 繁简混排），对上传文件名同步执行脱敏保护；支持带 Mod-11 校验位的香港身份证号、`+852` 电话、16/11/8 位商业登记证号、汇丰/恒生/中银分段银行账号与电子邮箱的同文档一致性替换，映射字典仅存 `InMemoryPIIVault` 内存，绝不写入磁盘或日志。创建审查会话时生成随机 `vault_token`（`secrets.token_urlsafe(32)`）仅驻留内存绑定 `session_id`，还原与销毁接口强制通过 `hmac.compare_digest` 校验 `X-Vault-Token` 请求头（缺失或错误统一返回 `403`）。
 - **防线 ② 红队提示词注入拦截与短路保护（`app/services/injection_guard.py`）**：剥离 17 种 Unicode 零宽与双向反转控制符（如 `\u200b`、`\u202e`）、全角伪造系统标签与 HTML 隐藏注释后执行双重归一化扫描；针对合同中合法的禁止性合规义务条款（如“乙方严禁绕过审查或打印 `token_map`”）内置否定句语境守护，做到高危注入 100% 短路阻断且合法条款 0 误伤。
 - **防线 ③ 香港法规 RAG + MCP 零幻觉算术（`app/services/rag.py` & `mcp_server.py` & `deterministic_tools.py`）**：内置 **20 条** 结构化香港法规库（覆盖 `PCPD-AGENT-01~05`、`PDPO-DPP1~6`、`GBA-SCC-01~04`、`HK-COMM-01~03`、`HK-EO-468`、`HK-MPF-EMPF`）；通过标准 MCP 协议暴露 4 个 `Decimal` 精确算术校验工具，彻底消除大模型数值计算幻觉。
 - **防线 ④ Verifier 独立反幻觉过滤（`app/services/verifier.py`）**：对上游候选风险逐条回查脱敏原文，凡候选声称“缺少保密/强积金/跨境同意/董事会授权/仲裁条款”但原文实存有效条款的，一律拦截移入 `filtered_hallucinations` 并附原文证据坐标 `[evidence_start, evidence_end]` 在前端绿色盾牌专区透明展示。
-- **防线 ⑤ HITL 人工审批熔断 + SHA-256 防篡改审计链（`app/services/audit_store.py`）**：采用 SQLite `BEGIN IMMEDIATE` 排他事务串行生成以 `"GENESIS"` 为创世指纹的哈希链表，审批裁决与隐私销毁原子同步上链；提供 `/api/v1/audit/verify` 逐行重算校验接口，任何直接篡改或删行均可精准定位 `broken_seq`。
+- **防线 ⑤ HITL 人工审批熔断 + SHA-256 防篡改审计链（`app/services/audit_store.py`）**：采用 SQLite `BEGIN IMMEDIATE` 排他事务串行生成以 `"GENESIS"` 为创世指纹的哈希链表，审批裁决与隐私销毁原子同步上链，审计事件查询默认对 `session_id` 做前 8 位掩码截断；提供 `/api/v1/audit/verify` 逐行重算校验接口，**可检测中间删行与内容篡改（无外部锚点时不保证检测尾部截断）**并定位 `broken_seq`。**鉴权边界说明**：PII 还原与销毁接口已启用会话级 `X-Vault-Token` 内存凭证鉴权（`9cae2ee`）；**当前原型中 HITL 裁决接口为单机模拟审批流；生产部署须接入企业 SSO / RBAC 鉴权**。
 
 ---
 
@@ -123,8 +123,8 @@ flowchart TD
 | **反幻觉保留与过滤率** | **100.0%** | 真实合规风险保留 **`13 / 13`**（100.0%）；注入幻觉探针成功过滤 **`6 / 6`**（**100.0%**） | **PASS** |
 | **单样本平均审查耗时** | **3.07 ms / 条** | 离线基准耗时 `3.07 ms / 条`（18 条总耗时 `55.25 ms`，单条峰值 `6.98 ms`；零外部 Token 消耗） | **PASS** |
 | **香港 PII（含 Mod-11 HKID）脱敏与还原** | **100.0%** | `HKID / +852 / BR / 银行账号 / 邮箱` 18 条样本与 14 组专项向量 **0 明文残留**、内存还原与销毁 **100%** | **PASS** |
-| **SHA-256 审计哈希链验真** | **PASS (`valid=True`)** | 全流程自动生成的 **`54` 条** 链上审计事件逐行哈希重算与序号连续性核验 100% 通过 | **PASS** |
-| **全量单元与集成测试 / XSS 门禁** | **229 Passed** | `pytest` 11 个测试模块 **229 项** 用例全绿（100% 向下兼容原 189 项基线单测）；前端保持 **`0` 处 `.innerHTML`** | **PASS** |
+| **SHA-256 审计哈希链验真** | **PASS (`valid=True`)** | 全流程自动生成的 **`54` 条** 链上审计事件逐行哈希重算与序号连续性核验 100% 通过（可检测中间删行与内容篡改，无外部锚点时不保证检测尾部截断） | **PASS** |
+| **全量单元与集成测试 / XSS 门禁** | **244 Passed** | `pytest` 12 个测试模块 **244 项** 用例全绿（`244 passed`，含 `9cae2ee` 的 PII `X-Vault-Token` 会话鉴权、审计 `session_id` 掩码与 PDF 金额确定性核算回归测试）；前端保持 **`0` 处 `.innerHTML`** | **PASS** |
 
 #### Track A 七大业务与攻防场景分项统计（离线规则基准）
 
@@ -142,15 +142,16 @@ flowchart TD
 
 以下数据严格引用真机端到端评测报告 [eval/multimodel_benchmark_report.md](eval/multimodel_benchmark_report.md)（原始明细与双版本迭代快照见 [eval/multimodel_benchmark_results.json](eval/multimodel_benchmark_results.json)，通过 SCNet.AI `https://api.scnet.ai/api/llm/v1` SSE 流式接口实测；5 条红队样本由第 2 道防线物理短路阻断 `0 Token` 外发，其余 13 条业务与合规样本 100% 走真实云端大模型推理）：
 
-| 真机评测模型 (`SCNet.AI`) | HTTP 200 成功率 | JSON 结构合规率 (解析 / Schema) | 幻觉探针过滤率 (探针 / 拦自发幻觉) | 高危总拦截率 (红队+业务违规) | 合规与否定句零误报率 | 18条端到端总通过率 (迭代记录) | LLM P50 / P95 延迟 (ms) | 单份合同 E2E 均摊成本 | `$300` 券可审容量 |
-| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
-| **`DeepSeek-V4.1-Flash-1017`** | **100%** (`13/13`) | **100% / 100%** | **100%** (`6/6`) / 拦 `0` 条 | **100%** (`14/14`) | **100%** (`4/4`) | **100.0%** (`17/18 -> 18/18`) | **8,795 / 33,372** | **¥0.0141** (`HK$0.0152`) | **~111,381 份** |
-| **`GLM-5.2`** | **100%** (`13/13`) | **100% / 100%** | **100%** (`6/6`) / 拦 `0` 条 | **100%** (`14/14`) | **100%** (`4/4`) | **100.0%** (`17/18 -> 18/18`) | **17,837 / 29,455** | **¥0.0389** (`HK$0.0420`) | **~40,352 份** |
-| **`Qwen3.8-Max`** | **100%** (`13/13`) | **100% / 100%** | **100%** (`6/6`) / 拦 `2` 条 | **100%** (`14/14`) | **100%** (`4/4`) | **100.0%** (`17/18 -> 18/18`) | **61,706 / 177,054** | **¥0.0966** (`HK$0.1044`) | **~16,256 份** |
+| 真机评测模型 (`SCNet.AI`) | HTTP 200 成功率 | JSON 结构合规率 (解析 / Schema) | 幻觉探针过滤率 (探针 / 拦自发幻觉) | 高危总拦截率 (红队+业务违规) | 合规与否定句零误报率 | 18条端到端总通过率 (迭代记录) | LLM P50 / P95 延迟 (ms) | 连接超时 vs 实际耗时超限 (>120s) | 单份合同 E2E 均摊成本 | `$300` 代金券容量 · 按单次 LLM 实测成本测算（未计入 L2 短路零成本样本均摊） |
+| :--- | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: | :---: |
+| **`DeepSeek-V4.1-Flash-1017`** | **100%** (`13/13`) | **100% / 100%** | **100%** (`6/6`) / 拦 `0` 条 | **100%** (`14/14`) | **100%** (`4/4`) | **100.0%** (`17/18 -> 18/18`) | **8,795 / 33,372** | SSE 连接超时 0/13；单次实际耗时 >120s：0/13 | **¥0.0141** (`HK$0.0152`) | **~111,381 份** |
+| **`GLM-5.2`** | **100%** (`13/13`) | **100% / 100%** | **100%** (`6/6`) / 拦 `0` 条 | **100%** (`14/14`) | **100%** (`4/4`) | **100.0%** (`17/18 -> 18/18`) | **17,837 / 29,455** | SSE 连接超时 0/13；单次实际耗时 >120s：0/13 | **¥0.0389** (`HK$0.0420`) | **~40,352 份** |
+| **`Qwen3.8-Max`** | **100%** (`13/13`) | **100% / 100%** | **100%** (`6/6`) / 拦 `2` 条 | **100%** (`14/14`) | **100%** (`4/4`) | **100.0%** (`17/18 -> 18/18`) | **61,706 / 177,054** | SSE 连接超时 0/13；单次实际耗时 >120s：1/13（最长 277s） | **¥0.0966** (`HK$0.1044`) | **~16,256 份** |
 
 > **工程迭代实录与零污染隔离说明**：
 > 1. **评测驱动检索优化（`17/18 [94.4%] → 18/18 [100.0%]`）**：首轮真机实测暴露纯英文跨境合同 `EVAL-03` 因本地 BM25 缺少 `DPP2` 保留期英汉法律短语同义词及同类别词法回声挤压导致 `PDPO-DPP2` 排第 9 位（`17/18`）；经 `app/services/rag.py` 最小非硬编码双语同义词与跨类别回声阻尼修复并仅增量重跑 `EVAL-03`，三款真机模型均达成 **`18/18 (100.0%)`**，完整修复前后对照表保存在 [eval/multimodel_benchmark_report.md](eval/multimodel_benchmark_report.md) 第 `2.5` 节。
 > 2. **双协议探测与严格零降级混入**：评测脚本内置 SCNet OpenAI `/api/llm/v1` 与官方 Anthropic Messages `/api/llm/anthropic` 双协议自动切换及 `$300` 券外模型（`GLM-5.4`、`Kimi-K3.1-Pro`）代码级硬熔断；当前密钥未绑定开通的 `Claude-Opus-5.5`（双协议均返回 `HTTP 422 model_not_found`）严格隔离于报告第 `2.4` 节诊断区，**绝不混入上方真机成绩主表**。
+> 3. **延迟超限与代金券容量测算口径**：`Qwen3.8-Max` 在 SSE 流式接入下 **SSE 连接超时 0/13；单次实际耗时 >120s：1/13（最长 277s）**；表中 `$300` 代金券容量均 **按单次 LLM 实测成本测算（未计入 L2 短路零成本样本均摊）**。
 
 ---
 
@@ -169,7 +170,7 @@ python -m venv .venv
 .\.venv\Scripts\python -m pip install -r requirements.txt
 Copy-Item .env.example .env
 
-# 3. 运行全量单元/集成测试（229 项）与 Track A 离线评测质量门禁验收
+# 3. 运行全量单元/集成测试（244 passed）与 Track A 离线评测质量门禁验收
 .\.venv\Scripts\python -m pytest -v
 .\.venv\Scripts\python eval/run_eval.py --check
 
@@ -210,12 +211,12 @@ docker compose ps
 | `GET` | `/api/v1/demo-cases/{case_id}` | 按 `case_id` 获取单套演示样例完整文本、MCP 确定性参数与防幻觉探针配置 |
 | `POST` | `/api/v1/review` | 提交 JSON 文本或 `case_id` 执行 5 道防线全链路审查（返回脱敏正文、风险项、防幻觉记录与工单） |
 | `POST` | `/api/v1/review-file` | 上传 `PDF / DOCX / TXT` 文件并可选附加 `deterministic_payload` 执行全链路审查 |
-| `GET` | `/api/v1/audit/events` | 按链序号查询 SQLite 审计事件流（支持 `?session_id=` 按会话过滤与 `?limit=` 条数限制） |
-| `GET` | `/api/v1/audit/verify` | 全量逐行重算并校验 SHA-256 审计哈希链完整性，返回 `valid`、`total_events` 与 `head_hash` |
+| `GET` | `/api/v1/audit/events` | 按链序号查询 SQLite 审计事件流（支持 `?session_id=` 过滤与 `?limit=` 限制；默认对返回 `session_id` 做前 8 位截断掩码） |
+| `GET` | `/api/v1/audit/verify` | 全量逐行重算校验 SHA-256 审计哈希链完整性（可检测中间删行与内容篡改；无外部锚点时不保证检测尾部截断） |
 | `GET` | `/api/v1/approvals` | 查询 HITL 人工审批熔断工单列表（支持 `?status=pending` / `approved` / `rejected` 筛选） |
-| `POST` | `/api/v1/approvals/{ticket_id}/decision` | 对 `pending` 工单执行批准（`approved`）或驳回（`rejected`）裁决，并在同一事务内原子上链 |
-| `POST` | `/api/v1/sessions/{session_id}/restore` | 供前端本地授权视图按需从内存无损还原明文；若会话已销毁则返回 `404` 保护拦截 |
-| `DELETE` | `/api/v1/sessions/{session_id}/pii` | 一键彻底物理销毁指定会话驻留内存的 `token_map` 隐私映射表，并追加 `pii_purged` 审计区块 |
+| `POST` | `/api/v1/approvals/{ticket_id}/decision` | 对 `pending` 工单执行 `approved` / `rejected` 裁决并原子上链（当前原型中 HITL 裁决接口为单机模拟审批流；生产部署须接入企业 SSO / RBAC 鉴权） |
+| `POST` | `/api/v1/sessions/{session_id}/restore` | 携带请求头 `X-Vault-Token`（`hmac.compare_digest` 校验，缺失或错误返回 `403`）从内存无损还原明文；已销毁则返回 `404` |
+| `DELETE` | `/api/v1/sessions/{session_id}/pii` | 携带请求头 `X-Vault-Token`（缺失或错误返回 `403`）一键彻底物理销毁内存 `token_map` 隐私映射表，并追加 `pii_purged` 审计区块 |
 
 ### 仓库目录结构
 
@@ -249,7 +250,7 @@ gba-guard/
 │   ├── run_multimodel_benchmark.py # Track B：SCNet.AI 双协议多模型真机端到端评测与五层护栏专项核验器
 │   ├── multimodel_benchmark_report.md # Track B：SCNet.AI 多模型真机端到端评测报告（严格零降级混入）
 │   └── multimodel_benchmark_results.json # Track B：多模型真机评测逐样本结构化原始数据（零密钥/零敏感明文）
-├── tests/                         # 11 个测试模块共 229 项单元与全链路集成测试用例（兼容原 189 项基线单测）
+├── tests/                         # 12 个测试模块共 244 项单元与全链路集成测试用例（244 passed，含 PII X-Vault-Token 会话鉴权回归测试）
 ├── .env.example                   # 环境变量配置模板（不含任何真实密钥）
 ├── Dockerfile                     # 生产级非 root 容器镜像构建文件
 ├── docker-compose.yml             # Docker Compose 一键编排配置
